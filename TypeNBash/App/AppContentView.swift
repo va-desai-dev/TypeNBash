@@ -14,75 +14,7 @@ struct ContentView: View {
             if let project = router.session.activeProject {
                 ProjectWorkspaceView(session: router.session)
                     .id(project.id)
-            } else {
-                FreeWorkspaceView(session: router.session)
             }
-        }
-    }
-}
-
-//MARK: FREEMODE CANVAS
-private struct FreeWorkspaceView: View {
-    let session: WindowSession
-    @State private var terminalController = TerminalController()
-    @State private var selectedViewMode = ViewMode.terminal
-    @State private var inspectorSelection: InspectorTabs = .telemtry
-    @State private var writingSubselection: WritingInspectorSubtabs = .stats
-
-    var body: some View {
-        CanvasView(windowSession: session, terminalController: terminalController,
-                   onOpenInTerminal: { selectedViewMode = .terminal }) {
-            ZStack {
-                TerminalPane(session: session, controller: terminalController)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .opacity(selectedViewMode == .terminal ? 1 : 0)
-                    .allowsHitTesting(selectedViewMode == .terminal)
-                    .accessibilityHidden(selectedViewMode != .terminal)
-
-                if selectedViewMode != .terminal {
-                    WorkspacePane(model: session.fileBrowser)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                }
-            }
-        } sidebar: {
-            WorkspaceSidebar(
-                model: session.fileBrowser,
-                isLocal: session.location == .local,
-                onOpenInTerminal: { _ in selectedViewMode = .terminal },
-                showsSearch: false,
-                action: {}
-            )
-        } inspector: { WorkspaceInspector(
-            session: session,
-            selection: $inspectorSelection,
-            subselection: $writingSubselection,
-            onRunSnippet: { command in
-                selectedViewMode = .terminal
-                terminalController.send(command)
-            }
-        )
-        }
-        .toolbar {
-            ToolbarItem {
-                Group {
-                    if #available(macOS 27, *) {
-                        modePicker.pickerStyle(.tabs)
-                    } else {
-                        modePicker.pickerStyle(.segmented)
-                    }
-                }
-                .labelStyle(.titleAndIcon)
-                .labelsHidden()
-                .fixedSize()
-                .help("Switch between the terminal and file editor")
-            }
-        }
-    }
-
-    private var modePicker: some View {
-        Picker("Workspace mode", selection: $selectedViewMode) {
-            Label("Terminal", systemImage: "terminal").tag(ViewMode.terminal)
-            Label("Editor", systemImage: "square.and.pencil").tag(ViewMode.previewMode)
         }
     }
 }
@@ -98,20 +30,17 @@ struct ProjectWorkspaceView: View {
     @State private var isNamingFolder = false
     @State private var newFolderName = ""
     @State private var newFolderError: String?
-    /// Retained across toggles so results survive a trip back to the editor;
-    /// each reopen recaptures the table.
-    @State private var notebook: NotebookModel?
-    @State private var showsNotebook = false
     @State private var showsSourceControl = false
     @State private var hideConsole = true
-    @State private var inspectorSelection: InspectorTabs = .agents
-    @State private var writingSubselection: WritingInspectorSubtabs = .citations
+    @State private var inspectorSelection: InspectorTabs = .telemtry
     @State private var search: ProjectSearchModel
     @State private var gitModel: SourceControlModel
     @State private var isCommitting = false
     @State private var gitNotice: GitNotice?
-
+    @State private var showsInspector = true
+    @State private var showsBrowser = false
     @State private var selectedTab: SidebarTabs = .files
+    @State private var sidebarPanel: SidebarPanels = .navigation
 
     init(session: WindowSession) {
         self.session = session
@@ -127,84 +56,123 @@ struct ProjectWorkspaceView: View {
         )
     }
 
-    var body: some View {
-        CanvasView(windowSession: session, terminalController: terminalController, onOpenInTerminal: { hideConsole = false },
-                   sidebarRevealRequest: search.focusRequest) {
-            ProjectSplitView(hideConsole: $hideConsole) {
-                Group {
-                    if showsNotebook, let notebook {
-                        NotebookView(model: notebook, showsFooter: false, onOpenScript: openScript)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else if let diffModel {
-                        GitDiffView(model: diffModel, showsFooter: false)
-                    } else {
-                        WorkspacePane(model: session.fileBrowser, bibliography: session.bibliography, session: editorSession,
-                                      showsFooter: false, onRunInConsole: runInConsole)
+    private var canvas: some View {
+        CanvasView(
+            windowSession: session,
+            terminalController: terminalController,
+            onOpenInTerminal: {
+                hideConsole = false
+            },
+            content: {
+                ProjectSplitView(hideConsole: $hideConsole) {
+                    Group {
+                        if let diffModel {
+                            GitDiffView(model: diffModel, showsFooter: false)
+                        } else {
+                            WorkspacePane(model: session.fileBrowser, session: editorSession,
+                                          showsFooter: false, onRunInConsole: runInConsole, showsBrowser: $showsBrowser)
+                        }
                     }
-                }
-                .frame(maxWidth: .infinity, minHeight: 120, maxHeight: .infinity)
+                    .frame(maxWidth: .infinity, minHeight: 120, maxHeight: .infinity)
 
-            } footer: {
-                // The split view draws the divider above this slot.
-                PaneBar(edge: .bottom, showsDivider: false) {
-                    if showsNotebook, let notebook {
-                        NotebookMissingCodesField(model: notebook)
-                        NotebookStaleCaptureWarning(model: notebook)
-                        Spacer()
-                    } else if let diffModel {
-                        GitDiffStatusLabel(model: diffModel)
-                        Spacer()
-                        Text("Read-only · − Removed / + Added")
-                    } else {
-                        Text(editorSession.position)
-                        Spacer()
-                        EditorDocumentKindLabel(
-                            model: session.fileBrowser,
-                            session: editorSession
+                } footer: {
+                    // The split view draws the divider above this slot.
+                    PaneBar(edge: .bottom, showsDivider: false) {
+                        if let diffModel {
+                            GitDiffStatusLabel(model: diffModel)
+                            Spacer()
+                            Text("Read-only · − Removed / + Added")
+                        } else {
+                            Text(editorSession.position)
+                            Spacer()
+                            EditorDocumentKindLabel(
+                                model: session.fileBrowser,
+                                session: editorSession
+                            )
+                            Spacer()
+                            EditorIndentationLabel()
+                        }
+                    }
+                } console: {
+                    TerminalPane(session: session, controller: terminalController)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            },
+            sidebar: {
+                switch sidebarPanel {
+                    case .navigation:
+                        Sidebar(
+                            session: session,
+                            diffModel: diffModel,
+                            selectedTab: $selectedTab,
+                            hideConsole: $hideConsole,
+                            search: search,
+                            content: {
+                                searchfooterMenuItems(tab: selectedTab)
+                            },
+                            isFiltering: $isFiltering,
+                            treeModel: session.fileBrowser.tree,
+                            openSearchResult: openSearchResult
                         )
-                        Spacer()
-                        EditorIndentationLabel()
+                    case .agents:
+                        if let agent = session.agent {
+                            AgenticChatView(session: agent)
+                                .id(ObjectIdentifier(agent))
+                                .overlay {
+                                    if session.agent == nil {
+                                        ContentUnavailableView(
+                                            "No Project Open",
+                                            systemImage: "folder",
+                                            description: Text("Agents work inside a project's folder.")
+                                        )
+                                    }
+                                }
+                        }
+                }
+            },
+            inspector: {
+                WorkspaceInspector(
+                    session: session,
+                    selection: $inspectorSelection,
+                    onRunSnippet: runInConsole
+                )
+            },
+            editorToolbar: {
+                ToolbarItem(placement: .navigation) {
+                    FileBrowserNavigationControls(tree: session.fileBrowser.tree)
+                }
+                ToolbarItem(placement: .navigation) {
+                    EditorSaveButton(model: session.fileBrowser, session: editorSession)
+                }
+                if let diffModel {
+                    ToolbarItem {
+                        GitDiffRefreshButton(model: diffModel)
                     }
                 }
-            } console: {
-                TerminalPane(session: session, controller: terminalController)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-        } sidebar: {
-            Sidebar(
-                session: session,
-                diffModel: diffModel,
-                selectedTab: $selectedTab,
-                showsNotebook: $showsNotebook,
-                hideConsole: $hideConsole,
-                search: search,
-                content: {
-                    searchfooterMenuItems(tab: selectedTab)
-                },
-                isFiltering: $isFiltering,
-                treeModel: session.fileBrowser.tree,
-                openSearchResult: openSearchResult
-            )
-        } inspector: { WorkspaceInspector(
-            session: session,
-            selection: $inspectorSelection,
-            subselection: $writingSubselection,
-            onRunSnippet: runInConsole
-        )
-        }
-        .toolbar {
-            ToolbarItem {
+            },
+            sidebarToolbar: {
+                RunInConsoleButton(
+                    session: editorSession,
+                    run: runInConsole,
+                    model: session.fileBrowser
+                )
+            },
+            exportControl: {
                 Button {
                     showsSourceControl = true
                 } label: {
                     Label("Source Control", image: "vault.symbols.2")
                 }
                 .help("Source control for this project")
-            }
-        }
-        .sheet(isPresented: $showsSourceControl) {
-            SourceControlView(directory: session.rootDirectory, remote: session.remoteGit)
-        }
+            },
+            panel: $sidebarPanel,
+            showsInspector: $showsInspector,
+            tree: session.fileBrowser.tree
+        )
+    }
+
+    var body: some View {
+        canvas
         // The footer's model only refreshes while its tab is showing; opening
         // the tab refreshes it too. Its own posts already left it current.
         .onReceive(NotificationCenter.default.publisher(for: .gitRepositoryDidChange)) { note in
@@ -220,7 +188,7 @@ struct ProjectWorkspaceView: View {
             let staged = gitModel.snapshot?.changes.filter(\.staged).count ?? 0
             Text("\(staged) staged \(staged == 1 ? "file" : "files") on “\(gitModel.snapshot?.branch ?? "")”. The commit is saved locally until you push.")
         }
-        .alert(gitNotice?.title ?? "", isPresented: Binding(
+        .alert(gitNotice?.title ?? "", isPresented: Binding<Bool>(
             get: { gitNotice != nil }, set: { if !$0 { gitNotice = nil } }
         )) {
             Button("OK", role: .cancel) { }
@@ -239,8 +207,6 @@ struct ProjectWorkspaceView: View {
             search.reset()
             selectedTab = .files
             diffModel = nil
-            showsNotebook = false
-            notebook = nil
             showsSourceControl = false
         }
         .onChange(of: session.fileBrowser.searchText) { search.bufferDidChange() }
@@ -258,7 +224,7 @@ struct ProjectWorkspaceView: View {
         }
         .alert(
             "Couldn’t Create Folder",
-            isPresented: Binding(
+            isPresented: Binding<Bool>(
                 get: { newFolderError != nil },
                 set: { if !$0 { newFolderError = nil } }
             )
@@ -271,7 +237,7 @@ struct ProjectWorkspaceView: View {
 
     @ViewBuilder private func searchfooterMenuItems(tab: SidebarTabs) -> some View {
         switch tab  {
-            case .files, .notebook:
+            case .files:
                 Button("New File") {
                     session.fileBrowser.newFile()
                 }
@@ -357,23 +323,6 @@ struct ProjectWorkspaceView: View {
     }
 
 
-    /// Leaves the notebook for the editor, on the script it just wrote.
-    ///
-    /// The script reads its data by project-relative path, so the console has to
-    /// be at the project root for those reads to resolve. It usually already is,
-    /// and moving it anyway would paste a `cd` into whatever has the foreground
-    /// — an R session would just report a syntax error — so this only sends one
-    /// when the last report says it is somewhere else.
-    private func openScript(_ url: URL) {
-        session.fileBrowser.select(WorkspaceFileEntry(url: url, isDirectory: false, byteCount: nil))
-        selectedTab = .files
-        let root = session.rootDirectory.standardizedFileURL
-        if session.consoleDirectory?.standardizedFileURL != root {
-            hideConsole = false
-            terminalController.changeDirectory(to: root.path)
-        }
-    }
-
     /// Sends a snippet to this project's console, revealing it if it was hidden.
     /// Output lands there and stays there — nothing reads it back.
     private func runInConsole(_ snippet: String) {
@@ -381,25 +330,16 @@ struct ProjectWorkspaceView: View {
         terminalController.send(snippet)
     }
 
-    private func toggleNotebook() {
-        selectedTab = selectedTab == .notebook ? .files : .notebook
-    }
-
     private func toggleDiffs() {
         selectedTab = selectedTab == .git ? .files : .git
     }
 
-    /// Puts the canvas in step with the sidebar tab. Source Control and the
-    /// notebook own the canvas; Project and Find show the editor.
-    ///
-    /// The notebook captures the editor's table *before* swapping the pane
-    /// out, because showing the notebook unmounts the grid the capture reads
-    /// from. `showsNotebook` is still false while this runs, so the grid is
-    /// still mounted.
+    /// Puts the canvas in step with the sidebar tab. Source Control owns the
+    /// canvas; Project and Find show the editor.
     private func showCanvas(for tab: SidebarTabs) {
+        showsBrowser = false
         switch tab {
             case .git:
-                showsNotebook = false
                 // Nothing else loads the footer's model, whose snapshot its
                 // menu commands are enabled from.
                 Task { await gitModel.run(.refresh) }
@@ -407,14 +347,7 @@ struct ProjectWorkspaceView: View {
                     diffModel = GitDiffModel(directory: session.rootDirectory, selectedFile: session.fileBrowser.selectedFile,
                                              remote: session.remoteGit)
                 }
-            case .notebook:
-                diffModel = nil
-                let model = notebook ?? NotebookModel(session: session, editor: editorSession)
-                model.captureOpenTable()
-                notebook = model
-                showsNotebook = true
             case .files, .search:
-                showsNotebook = false
                 diffModel = nil
         }
     }
@@ -444,12 +377,13 @@ struct Sidebar<Content: View>: View {
     let session: WindowSession
     let diffModel: GitDiffModel?
     @Binding var selectedTab: SidebarTabs
-    @Binding var showsNotebook: Bool
     @Binding var hideConsole: Bool
     let search: ProjectSearchModel
     @ViewBuilder var content: Content
     @Binding var isFiltering: Bool
     let treeModel: FileTreeModel
+    @State private var selection: DiffListTab = .changes
+
 
     
     let openSearchResult: (ProjectSearchResult, ProjectSearchMatch) -> Void
@@ -458,7 +392,7 @@ struct Sidebar<Content: View>: View {
     /// keeps its own text, so switching tabs never carries a filter across.
     private var filter: Binding<String> {
         switch selectedTab {
-            case .files, .notebook:
+            case .files:
                 Binding(get: { treeModel.filter }, set: { treeModel.filter = $0 })
             case .search:
                 Binding(get: { search.pathFilter }, set: { search.pathFilter = $0 })
@@ -470,27 +404,12 @@ struct Sidebar<Content: View>: View {
 
     var body: some View {
         ZStack {
-            if selectedTab == .search {
-                ProjectSearchView(
-                    model: search,
-                    onOpen: openSearchResult,
-                    files: session.fileBrowser
-                )
-            } else if let diffModel, selectedTab == .git {
-                GitDiffFileList(model: diffModel, files: session.fileBrowser)
-            } else {
-                WorkspaceSidebar(
-                    model: session.fileBrowser,
-                    isLocal: session.location == .local,
-                    onOpenInTerminal: { _ in hideConsole = false },
-                    showsSearch: true,
-                    action: search.reveal
-                )
-            }
+            tabsContent
         }
-        .paneBar(.top) {
-            PaneBar {
+        .safeAreaBar(edge: .top) {
+            VStack(spacing: 0) {
                 SidebarTabPicker(selection: $selectedTab)
+                safeAreaAccessory
             }
         }
         .safeAreaInset(edge: .bottom, alignment: .center) {
@@ -505,6 +424,60 @@ struct Sidebar<Content: View>: View {
                     content
                 }
             )
+        }
+    }
+
+    @ViewBuilder
+    private var tabsContent: some View {
+        switch selectedTab {
+            case .files:
+                WorkspaceSidebar(
+                    model: session.fileBrowser,
+                    isLocal: session.location == .local,
+                    onOpenInTerminal: { _ in hideConsole = false },
+                    showsSearch: true,
+                    action: search.reveal
+                )
+            case .git:
+                if let diffModel {
+                    GitDiffFileList(model: diffModel, files: session.fileBrowser, selection: selection)
+                }
+            case .search:
+                ProjectSearchView(
+                    model: search,
+                    onOpen: openSearchResult,
+                    files: session.fileBrowser
+                )
+        }
+    }
+
+
+    @ViewBuilder
+    private var safeAreaAccessory: some View {
+        if selectedTab == .search {
+            VStack(spacing: 0) {
+                ProjectSearchControls(model: search)
+                    .padding(.horizontal, 10)
+                Divider()
+                Text(search.resultString)
+                    .foregroundStyle(AppTheme.shared.secondary)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 3)
+                Divider()
+            }
+        } else if let diffModel, selectedTab == .git {
+            PaneBar(isTransperent: true) {
+                GitDiffStatsLabel(model: diffModel)
+                Spacer()
+                GitDiffScopePicker(model: diffModel)
+            } accessory: {
+                PaneBar(isTransparent: true) {
+                    FillingTabStrip(accessibilityLabel: "Source Control Tabs", tabs: DiffListTab.allCases,
+                                    selection: $selection, title: \.rawValue) {
+                        .title($0.rawValue)
+                    }
+                }
+            }
         }
     }
 }

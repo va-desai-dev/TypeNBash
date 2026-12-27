@@ -28,7 +28,7 @@ struct CSVIntegrationChecks {
         }
         guard case .table = model.preview else { fatalError("CSV preview did not load") }
         let session = EditorSession()
-        let host = NSHostingView(rootView: WorkspacePane(model: model, session: session).frame(width: 800, height: 400))
+        let host = NSHostingView(rootView: WorkspacePane(model: model, session: session, showsBrowser: .constant(false)).frame(width: 800, height: 400))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 400),
                               styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -74,48 +74,36 @@ struct CSVIntegrationChecks {
         grid.cancelEditing()
         doubleClick(grid, window: window, row: 0, col: 0)
         let pending = window.firstResponder as! NSTextView
-        pending.insertText("analysis edit", replacementRange: pending.selectedRange())
-        let live = try session.csvAnalysisSnapshot()
-        check(live.table.rows[0][0] == "analysis edit" && !session.hasPendingCSVEdit,
-              "Analysis snapshot commits the active cell before reading data")
+        pending.insertText("snapshot edit", replacementRange: pending.selectedRange())
+        let live = try session.csvSnapshot()
+        check(live.table.rows[0][0] == "snapshot edit" && !session.hasPendingCSVEdit,
+              "Snapshot commits the active cell before reading data")
 
-        let analysisSession = EditorSession()
+        let snapshotSession = EditorSession()
         let container = CSVTableContainerView()
-        container.session = analysisSession
+        container.session = snapshotSession
         container.storage = CSVStorage(CSVTable(columns: ["value", "value"], rows: [
             ["1", "10"], ["", "20"], ["bad", "30"], ["Inf"], ["5", "50"]
         ]))
-        container.storage.columnTypes[0] = .numeric
         container.setUp()
         container.setRules(column: 0, direction: nil,
                            filter: CSVArrangement.Filter(condition: .doesNotContain, value: "bad"))
-        let all = try analysisSession.csvAnalysisSnapshot()
-        let visible = try analysisSession.csvAnalysisSnapshot(scope: .visibleRows)
+        let all = try snapshotSession.csvSnapshot()
+        let visible = try snapshotSession.csvSnapshot(scope: .visibleRows)
         check(all.sourceRows == [0, 1, 2, 3, 4] && visible.sourceRows == [0, 1, 3, 4],
               "All-row snapshots preserve file order; filtered snapshots preserve record identity")
-        let numeric = try visible.numericColumn(at: 0)
-        check(numeric.values == [1, nil, nil, 5] && numeric.missingRows == [1] && numeric.invalidRows == [3],
-              "Numeric inputs retain row alignment and distinguish blanks from non-finite values")
-        let second = try visible.numericColumn(at: 1)
-        check(second.values == [10, 20, nil, 50] && second.missingRows == [3],
-              "Duplicate headers use column indices and short rows become missing values")
-        check(visible.columnTypes[0] == .numeric, "Column type hints reach analysis snapshots")
         container.storage.rows[0][0] = "999"
-        check(visible.table.rows[0][0] == "1", "Later edits do not mutate an analysis snapshot")
+        check(visible.table.rows[0][0] == "1", "Later edits do not mutate a snapshot")
         container.setRules(column: 1, direction: .descending, filter: CSVArrangement.Filter())
-        let sorted = try analysisSession.csvAnalysisSnapshot(scope: .visibleRows)
-        check(sorted.sourceRows == [4, 1, 0, 3], "Analysis follows sorted display order without losing original row indices")
+        let sorted = try snapshotSession.csvSnapshot(scope: .visibleRows)
+        check(sorted.sourceRows == [4, 1, 0, 3], "Snapshots follow sorted display order without losing original row indices")
         let exported = CSVEngine.parse(visible.csvText)
-        check(exported.rows == visible.table.rows, "Analysis CSV serializes exactly the captured rows")
-        do {
-            _ = try visible.numericColumn(at: 99)
-            preconditionFailure("Invalid column should fail")
-        } catch CSVAnalysisError.invalidColumn { }
+        check(exported.rows == visible.table.rows, "Snapshot CSV serializes exactly the captured rows")
         container.endPreview()
         do {
-            _ = try analysisSession.csvAnalysisSnapshot()
-            preconditionFailure("Closed CSV should not remain available for analysis")
-        } catch CSVAnalysisError.noTable { }
+            _ = try snapshotSession.csvSnapshot()
+            preconditionFailure("Closed CSV should not remain available for snapshots")
+        } catch CSVSnapshotError.noTable { }
         print("All CSV integration checks passed")
     }
 

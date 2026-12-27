@@ -17,6 +17,7 @@ struct PaneBar<Content: View, Accessory: View>: View {
     let edge: VerticalEdge
     let spacing: CGFloat?
     let showsDivider: Bool
+    let isTransparent: Bool
     /// Drawn along the divider while non-nil; 0...1.
     let progress: Double?
     let content: Content
@@ -29,12 +30,14 @@ struct PaneBar<Content: View, Accessory: View>: View {
         spacing: CGFloat? = 8,
         showsDivider: Bool = true,
         progress: Double? = nil,
+        isTransperent: Bool = false,
         @ViewBuilder content: () -> Content,
         @ViewBuilder accessory: () -> Accessory
     ) {
         self.edge = edge
         self.spacing = spacing
         self.showsDivider = showsDivider
+        self.isTransparent = isTransperent
         self.progress = progress
         self.content = content()
         self.accessory = accessory()
@@ -42,17 +45,23 @@ struct PaneBar<Content: View, Accessory: View>: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if edge == .bottom && showsDivider { Divider() }
+            if edge == .bottom && showsDivider {
+                Divider()
+            }
             HStack(alignment: .center, spacing: spacing) {
                 content
             }
             .padding(.horizontal, 10)
             .frame(maxWidth: .infinity, minHeight: Self.rowHeight, alignment: .leading)
-            .overlay(alignment: .bottom) { progressLine }
-            if edge == .top && showsDivider { Divider() }
+            .overlay(alignment: .bottom) {
+                progressLine
+            }
+            if edge == .top && showsDivider {
+                Divider()
+            }
             accessory
         }
-        .background(AppTheme.shared.paneBackground)
+        .background(isTransparent ? Color.clear : AppTheme.shared.paneBackground)
     }
 
     @ViewBuilder
@@ -75,10 +84,16 @@ extension PaneBar where Accessory == EmptyView {
         edge: VerticalEdge = .top,
         spacing: CGFloat? = 8,
         showsDivider: Bool = true,
+        isTransparent: Bool = false,
         progress: Double? = nil,
         @ViewBuilder content: () -> Content
     ) {
-        self.init(edge: edge, spacing: spacing, showsDivider: showsDivider, progress: progress, content: content) { EmptyView() }
+        self.init(edge: edge,
+                  spacing: spacing,
+                  showsDivider: showsDivider,
+                  progress: progress,
+                  isTransperent: isTransparent,
+                  content: content) { EmptyView() }
     }
 }
 

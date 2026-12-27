@@ -43,7 +43,6 @@ struct EditorSaveButton: View {
         } label: {
             Label("Save", systemImage: "checkmark")
         }
-        .buttonStyle(.glassButton)
         .keyboardShortcut("s", modifiers: .command)
         .disabled((!model.hasUnsavedChanges && !session.hasPendingCSVEdit) || model.isPreviewTruncated || model.isSaving)
         .help(model.isPreviewTruncated ? "File truncated — cannot save" : "Save (⌘S)")
@@ -70,129 +69,6 @@ struct ReadOnlyBadge: View {
     }
 }
 
-/// RTF Editor Tools
-struct RTFTools: View {
-    let session: EditorSession
-
-    var body: some View {
-        Menu {
-            // Headings can't apply inside lists or tables; inline code still can.
-            Button { session.setBodyStyle() } label: { Text("Body") }
-                .disabled(!session.canSetHeadingLevel && !(session.selectionContainsList && session.canSetListKind))
-            Group {
-                Button { session.setHeadingLevel(1) } label: { Text("Heading 1") }
-                Button { session.setHeadingLevel(2) } label: { Text("Heading 2") }
-                Button { session.setHeadingLevel(3) } label: { Text("Heading 3") }
-                Button { session.setHeadingLevel(4) } label: { Text("Heading 4") }
-                Button { session.setHeadingLevel(5) } label: { Text("Heading 5") }
-                Button { session.setHeadingLevel(6) } label: { Text("Heading 6") }
-            }
-            .disabled(!session.canSetHeadingLevel)
-            Divider()
-            // Unchecking the current list style turns it back into body text.
-            ForEach(MarkdownListKind.allCases, id: \.self) { kind in
-                Toggle(isOn: Binding(get: {
-                    session.selectedListKind == kind
-                }, set: { _ in
-                    session.setListKind(kind)
-                })) {
-                    Text(kind.title)
-                }
-            }
-            .disabled(!session.canSetListKind)
-            Divider()
-            Toggle(isOn: Binding(get: {
-                session.selectedTextDecorations.contains(.code)
-            }, set: {
-                session.setTextDecoration(.code, enabled: $0)
-            })) {
-                Text("Inline Code")
-            }
-        } label: {
-            HStack(spacing: 4) {
-                Text(session.selectedListKind?.title
-                     ?? (session.selectedHeadingLevel == 0 || session.selectedHeadingLevel == nil ? "Body" : "Heading \(session.selectedHeadingLevel!)"))
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 8))
-                    .foregroundStyle(Color.secondary)
-            }
-            .padding(.horizontal, 6)
-        }
-        .menuStyle(.button)
-        .buttonStyle(.glassTitleButton)
-        .help("Paragraph Style")
-        DynamicLiquidGlassStrip {
-            Toggle(isOn: Binding(get: {
-                session.selectedFontTraits.contains(.boldFontMask)
-            }, set: {
-                session.setFontTrait(.boldFontMask, enabled: $0)
-            })) {
-                Label("Bold", systemImage: "bold")
-                    .labelStyle(.iconOnly)
-                    .fontWeight(
-                        session.selectedFontTraits.contains(.boldFontMask) ? .bold
-                        : .regular)
-                    .foregroundStyle(
-                        session.selectedFontTraits.contains(.boldFontMask) ? Color.accentColor
-                        : Color.foreground)
-            }
-            .toggleStyle(.button)
-            .buttonStyle(.glassSegment)
-            .help("Bold (⌘B)")
-            Toggle(isOn: Binding(get: {
-                session.selectedFontTraits.contains(.italicFontMask)
-            }, set: {
-                session.setFontTrait(.italicFontMask, enabled: $0)
-            })) {
-                Label("Italics", systemImage: "italic")
-                    .labelStyle(.iconOnly)
-                    .fontWeight(
-                        session.selectedFontTraits.contains(.italicFontMask) ? .bold
-                        : .regular)
-                    .foregroundStyle(
-                        session.selectedFontTraits.contains(.italicFontMask) ? Color.accentColor
-                        : Color.foreground)
-            }
-            .toggleStyle(.button)
-            .buttonStyle(.glassSegment)
-            .help("Italic (⌘I)")
-            Toggle(isOn: Binding(get: {
-                session.selectedTextDecorations.contains(.strikethrough)
-            }, set: {
-                session.setTextDecoration(.strikethrough, enabled: $0)
-            })) {
-                Label("Strikethrough", systemImage: "strikethrough")
-                    .labelStyle(.iconOnly)
-                    .fontWeight(
-                        session.selectedTextDecorations.contains(.strikethrough) ? .bold
-                        : .regular)
-                    .foregroundStyle(
-                        session.selectedTextDecorations.contains(.strikethrough) ? Color.accentColor
-                        : Color.foreground)
-            }
-            .toggleStyle(.button)
-            .buttonStyle(.glassSegment)
-            .help("Strikethrough")
-            Toggle(isOn: Binding(get: {
-                session.selectedTextDecorations.contains(.highlight)
-            }, set: {
-                session.setTextDecoration(.highlight, enabled: $0)
-            })) {
-                Label("Highlight", systemImage: "highlighter")
-                    .labelStyle(.iconOnly)
-                    .fontWeight(
-                        session.selectedTextDecorations.contains(.highlight) ? .bold
-                        : .regular)
-                    .foregroundStyle(
-                        session.selectedTextDecorations.contains(.highlight) ? Color.accentColor
-                        : Color.foreground)
-            }
-            .toggleStyle(.button)
-            .buttonStyle(.glassSegment)
-            .help("Highlight")
-        }
-    }
-}
 
 /// File name, unsaved-changes dot, and the last save error.
 struct EditorDocumentTitle: View {
@@ -249,14 +125,12 @@ struct MarkdownViewPicker: View {
             .labelStyle(.iconOnly)
         }
         .toggleStyle(.button)
-        .buttonStyle(.glassSegment)
     }
 }
 
 /// Copies the table grid, with its edits and column headers, as CSV.
-struct TableDataMenu<S: ButtonStyle>: View {
+struct TableDataMenu: View {
     let session: EditorSession
-    let style: S
 
     @State private var error: String?
 
@@ -269,7 +143,6 @@ struct TableDataMenu<S: ButtonStyle>: View {
                 .labelStyle(.iconOnly)
         }
         .menuStyle(.button)
-        .buttonStyle(style)
         .menuIndicator(.hidden)
         .help("Copy the current edited table, including column headers")
         .alert("Couldn’t Prepare CSV", isPresented: Binding(
@@ -279,9 +152,9 @@ struct TableDataMenu<S: ButtonStyle>: View {
         } message: { Text(error ?? "") }
     }
 
-    private func copyCSV(scope: CSVAnalysisSnapshot.Scope) {
+    private func copyCSV(scope: CSVSnapshot.Scope) {
         do {
-            let snapshot = try session.csvAnalysisSnapshot(scope: scope)
+            let snapshot = try session.csvSnapshot(scope: scope)
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(snapshot.csvText, forType: .string)
         } catch { self.error = error.localizedDescription }
@@ -292,6 +165,7 @@ struct TableDataMenu<S: ButtonStyle>: View {
 struct RunInConsoleButton: View {
     let session: EditorSession
     let run: (String) -> Void
+    let model: FileBrowserModel
 
     var body: some View {
         Button {
@@ -300,9 +174,13 @@ struct RunInConsoleButton: View {
             // than leave it sitting at the prompt.
             run(snippet.hasSuffix("\n") ? snippet : snippet + "\n")
         } label: {
-            Image(systemName: "play")
+            Label("Run", systemImage: "play.fill")
+                .font(.title3)
         }
-        .buttonStyle(.glassSegment)
+        .tint(.clear)
+        .buttonBorderShape(.circle)
+        .buttonStyle(.glass(.regular))
+        .disabled(!session.canRunFile(model))
         .help("Run the selection, or the cell the caret is in, in the console (⌃⏎)")
         .accessibilityLabel("Run in Console")
         .keyboardShortcut(.return, modifiers: .control)
@@ -332,7 +210,6 @@ struct EditorOutlineMenu: View {
             Image(systemName: "list.bullet.indent")
         }
         .menuStyle(.button)
-        .buttonStyle(.glassSegment)
         .help("Jump to Symbol")
         .accessibilityLabel("Jump to Symbol")
     }
@@ -384,7 +261,6 @@ struct EditorActionsMenu: View {
             Image(systemName: "curlybraces")
         }
         .menuStyle(.button)
-        .buttonStyle(.glassSegment)
         .help("Editor Actions")
         .accessibilityLabel("Editor Actions")
     }

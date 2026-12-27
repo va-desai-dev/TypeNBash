@@ -44,7 +44,16 @@ final class LineNumberView: NSRulerView {
     var showsNumbers = true {
         didSet { if showsNumbers != oldValue { updateRuleThickness(); needsDisplay = true } }
     }
-    
+
+    private var foldingWidth: CGFloat { showsNumbers ? 14 : 0 }
+
+    /// Maps 1-based opening lines to the characters between matching braces.
+    var foldableRanges: [Int: NSRange] = [:] {
+        didSet { if foldableRanges != oldValue { needsDisplay = true } }
+    }
+
+    var onToggleFold: ((NSRange) -> Void)?
+
     private struct DrawingInfo: Equatable {
         
         var fontSize: CGFloat
@@ -163,13 +172,41 @@ final class LineNumberView: NSRulerView {
             NSGraphicsContext.saveGraphicsState()
             self.drawNumbers(in: rect)
             NSGraphicsContext.restoreGraphicsState()
+            self.drawFolding()
         }
         if showsChanges { self.drawChanges() }
         
         NSGraphicsContext.restoreGraphicsState()
     }
-    
-    
+
+    /// Convert from the flipped, zoomable editor to the unflipped ruler for both drawing and clicks.
+    private func enumerateFoldControls(_ body: (NSRange, NSRect) -> Void) {
+        guard let textView, !foldableRanges.isEmpty,
+              let range = textView.range(for: textView.visibleRect) else { return }
+
+        let origin = textView.textContainerOrigin
+        textView.enumerateLineFragments(in: range, options: .bySkippingExtraLine) { rect, line, _ in
+            guard let fold = self.foldableRanges[line] else { return }
+            let row = self.convert(rect.offset(by: origin), from: textView)
+            body(fold, NSRect(x: self.bounds.maxX - self.foldingWidth, y: row.minY,
+                              width: self.foldingWidth, height: row.height))
+        }
+    }
+
+    private func drawFolding() {
+        guard !foldableRanges.isEmpty, let layout = textView?.layoutManager as? LayoutManager else { return }
+        let config = NSImage.SymbolConfiguration(pointSize: 9, weight: .semibold)
+            .applying(.init(paletteColors: [textColor]))
+        enumerateFoldControls { range, rect in
+            let folded = layout.foldedRanges.contains(range)
+            let name = folded ? "chevron.right" : "chevron.down"
+            guard let icon = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+                .withSymbolConfiguration(config) else { return }
+            let origin = NSPoint(x: rect.midX - icon.size.width / 2, y: rect.midY - icon.size.height / 2)
+            icon.draw(at: origin, from: .zero, operation: .sourceOver, fraction: folded ? 1 : 0.65)
+        }
+    }
+
     // MARK: Private Methods
 
     /// Use the text layout's actual fragments so markers follow wrapping and zoom.
@@ -298,7 +335,7 @@ final class LineNumberView: NSRulerView {
         let lineOffset = scale * layoutManager.baselineOffset(for: textView.layoutOrientation)
         switch textView.layoutOrientation {
             case .horizontal:
-                context.translateBy(x: self.bounds.maxX, y: relativePoint.y - originOffset)
+                context.translateBy(x: self.bounds.maxX - foldingWidth, y: relativePoint.y - originOffset)
             case .vertical:
                 context.translateBy(x: relativePoint.x - originOffset, y: 0)
             @unknown default: fatalError()
@@ -392,6 +429,7 @@ final class LineNumberView: NSRulerView {
                 let numberOfDigits = max(self.numberOfLines.digits.count, self.minimumNumberOfDigits)
                 ruleThickness = showsNumbers ? max(CGFloat(numberOfDigits + 2) * drawingInfo.charWidth, 32) : 0
                 ruleThickness += self.changeGutterWidth
+                ruleThickness += foldingWidth
             case .horizontalRuler:
                 ruleThickness = max(2 * drawingInfo.fontSize + drawingInfo.tickLength, 20)
             @unknown default:
@@ -475,28 +513,42 @@ extension LineNumberView {
     
     /// Starts selecting correspondent lines in text view with a dragging / clicking event.
     override func mouseDown(with event: NSEvent) {
-        
+
         guard
-            let textView,
-            let window
+            let textView = self.textView,
+            let window = self.window
         else { return assertionFailure() }
-        
+
+        let pointInRuler = convert(event.locationInWindow, from: nil)
+        if showsNumbers, pointInRuler.x >= bounds.maxX - foldingWidth {
+            var clickedRange: NSRange?
+            enumerateFoldControls { range, rect in
+                if rect.contains(pointInRuler) { clickedRange = range }
+            }
+            if let clickedRange {
+                onToggleFold?(clickedRange)
+                return
+            }
+        }
+
         // get start point
         let point = window.convertPoint(toScreen: event.locationInWindow)
         let index = textView.characterIndex(for: point)
-        
+
         let selectedRanges = textView.selectedRanges.map(\.rangeValue)
-        
+
         self.draggingInfo = DraggingInfo(index: index, selectedRanges: selectedRanges)
-        
+
         // for single click event
         self.selectLines(with: event)
     }
+
     
     
     /// Selects lines while dragging event.
     override func mouseDragged(with event: NSEvent) {
-        
+        // A click on a fold control doesn't begin a line selection.
+        guard draggingInfo != nil else { return }
         self.selectLines(with: event)
     }
     

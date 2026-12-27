@@ -9,21 +9,19 @@ import SwiftUI
 import WebKit
 import Foundation
 
-struct BrowserView<Trailing: View>: View {
+struct BrowserView: View {
     @State private var model: BrowserModel
     @State private var addressSelection: TextSelection?
     /// Spans the header and the page, so it lives here rather than in either.
     @FocusState private var focus: BrowserFocusTarget?
     /// Items the host adds to the end of the header, such as a way back to
     /// whatever the browser replaced. Stays enabled with no tabs open.
-    private let trailing: Trailing
     @State private var theme = AppTheme.shared
 
     private var activeTab: BrowserTab? { model.activeTab }
 
-    init(model: BrowserModel? = nil, @ViewBuilder trailing: () -> Trailing) {
+    init(model: BrowserModel? = nil) {
         _model = State(initialValue: model ?? BrowserModel())
-        self.trailing = trailing()
     }
 
     var body: some View {
@@ -72,9 +70,6 @@ struct BrowserView<Trailing: View>: View {
                 .disabled(activeTab?.page.url?.scheme?.hasPrefix("http") != true)
             }
             .disabled(activeTab == nil)
-            trailing
-                .tint(.red)
-                .buttonStyle(.borderedProminent)
         } accessory: {
             PaneBar {
                 BrowserTabStrip(model: model, onNewTab: addNewTab)
@@ -96,13 +91,17 @@ struct BrowserView<Trailing: View>: View {
                 .id(tab.id)
                 .focused($focus, equals: .page)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(AppTheme.shared.card.ignoresSafeArea(edges: .top))
         } else {
-            ContentUnavailableView {
-                Label("No Open Tabs", systemImage: "globe")
-            } actions: {
-                Button("New Tab", action: addNewTab)
+            ScrollView {
+                ContentUnavailableView {
+                    Label("No Open Tabs", systemImage: "globe")
+                } actions: {
+                    Button("New Tab", action: addNewTab)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                .background(AppTheme.shared.card.ignoresSafeArea())
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
@@ -149,8 +148,3 @@ struct BrowserView<Trailing: View>: View {
     }
 }
 
-extension BrowserView where Trailing == EmptyView {
-    init(model: BrowserModel? = nil) {
-        self.init(model: model) { EmptyView() }
-    }
-}

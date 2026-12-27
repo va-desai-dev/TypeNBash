@@ -64,34 +64,6 @@ struct SnippetsTab: View {
     }
 }
 
-/// The snippets tab's bottom bar: add, and run the selection.
-struct SnippetsBarItems: View {
-    let store: SnippetsStore
-    let onRun: (String) -> Void
-    @Binding var editing: Snippet?
-
-    private var selected: Snippet? {
-        store.snippets.first { $0.id == store.selectedSnippet }
-    }
-
-    var body: some View {
-        Button {
-            editing = Snippet(id: UUID(), name: "", code: "", isSudo: false)
-        } label: {
-            Label("New Snippet", systemImage: "plus")
-        }
-        .help("New snippet")
-        Spacer()
-        Button {
-            if let command = selected?.commandLine { onRun(command) }
-        } label: {
-            Label("Run", systemImage: "play.fill")
-        }
-        .help("Run the selected snippet in the terminal")
-        .disabled(selected?.commandLine == nil)
-    }
-}
-
 private struct SnippetEditorSheet: View {
     @State private var draft: Snippet
     let onSave: (Snippet) -> Void

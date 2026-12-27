@@ -26,7 +26,6 @@
 import AppKit
 import SwiftUI
 import LineEnding
-import LineSort
 import StringUtils
 import TextEditing
 

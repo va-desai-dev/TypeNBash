@@ -27,7 +27,7 @@ struct AgenticChatView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .paneBar(.top) {
+        .safeAreaBar(edge: .top) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Text(session.providerTitle).lineLimit(1)

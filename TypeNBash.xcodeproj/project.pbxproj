@@ -7,56 +7,14 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		7C3B2C09308DBE71003C1F29 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = 7C3B2C08308DBE71003C1F29 /* Sparkle */; };
-		7C8A8B58305CA8EC00FD348E /* SwiftGitX in Frameworks */ = {isa = PBXBuildFile; productRef = 7C8A8B57305CA8EC00FD348E /* SwiftGitX */; };
-		7C97B570306DE31500852A66 /* BibTeXKit in Frameworks */ = {isa = PBXBuildFile; productRef = 7C97B56F306DE31500852A66 /* BibTeXKit */; };
-		7C97B572306DE31500852A66 /* BibTeXViewer in Frameworks */ = {isa = PBXBuildFile; productRef = 7C97B571306DE31500852A66 /* BibTeXViewer */; };
-		7C97B59D306DF1B500852A66 /* CiteTex.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 7C97B585306DF1B500852A66 /* CiteTex.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
-		7CA595BC305718F400C0FF4E /* ColorCode in Frameworks */ = {isa = PBXBuildFile; productRef = 7CA595BB305718F400C0FF4E /* ColorCode */; };
-		7CA595BF3057192500C0FF4E /* ComplexModule in Frameworks */ = {isa = PBXBuildFile; productRef = 7CA595BE3057192500C0FF4E /* ComplexModule */; };
-		7CA595C13057192500C0FF4E /* Numerics in Frameworks */ = {isa = PBXBuildFile; productRef = 7CA595C03057192500C0FF4E /* Numerics */; };
-		7CA595C33057192500C0FF4E /* RealModule in Frameworks */ = {isa = PBXBuildFile; productRef = 7CA595C23057192500C0FF4E /* RealModule */; };
-		7CA595C63057198D00C0FF4E /* Syntax in Frameworks */ = {isa = PBXBuildFile; productRef = 7CA595C53057198D00C0FF4E /* Syntax */; };
-		7CA595C9305719AD00C0FF4E /* MacUI in Frameworks */ = {isa = PBXBuildFile; productRef = 7CA595C8305719AD00C0FF4E /* MacUI */; };
-		7CA595CC305719BD00C0FF4E /* EditorCore in Frameworks */ = {isa = PBXBuildFile; productRef = 7CA595CB305719BD00C0FF4E /* EditorCore */; };
-		7CB100033058000300C0FF4E /* SwiftTerm in Frameworks */ = {isa = PBXBuildFile; productRef = 7CB100023058000200C0FF4E /* SwiftTerm */; };
-		7CB9725B30941A570074A41E /* Textual in Frameworks */ = {isa = PBXBuildFile; productRef = 7CB9725C30941A570074A41E /* Textual */; };
-		7CB9725D30941A570074A41E /* SwiftMath in Frameworks */ = {isa = PBXBuildFile; productRef = 7CB9725E30941A570074A41E /* SwiftMath */; };
-		7CB977873094FA9F0074A41E /* MarkdownEngine in Frameworks */ = {isa = PBXBuildFile; productRef = 7CB977863094FA9F0074A41E /* MarkdownEngine */; };
-		7CB9778B3094FA9F0074A41E /* MarkdownEngineLatex in Frameworks */ = {isa = PBXBuildFile; productRef = 7CB9778A3094FA9F0074A41E /* MarkdownEngineLatex */; };
-		C17E00010000000000000001 /* BibTeXKit in Frameworks */ = {isa = PBXBuildFile; productRef = C17E00010000000000000002 /* BibTeXKit */; };
+		7CA9710F30DDFA0D00F0ACBD /* TypeNBashPackages in Frameworks */ = {isa = PBXBuildFile; productRef = 7CA9710E30DDFA0D00F0ACBD /* TypeNBashPackages */; };
 /* End PBXBuildFile section */
-
-/* Begin PBXContainerItemProxy section */
-		7C97B59B306DF1B500852A66 /* PBXContainerItemProxy */ = {
-			isa = PBXContainerItemProxy;
-			containerPortal = 7C3CC8C63055BB7300D76564 /* Project object */;
-			proxyType = 1;
-			remoteGlobalIDString = 7C97B584306DF1B500852A66;
-			remoteInfo = CiteTex;
-		};
-/* End PBXContainerItemProxy section */
-
-/* Begin PBXCopyFilesBuildPhase section */
-		7C97B5A2306DF1B500852A66 /* Embed Foundation Extensions */ = {
-			isa = PBXCopyFilesBuildPhase;
-			buildActionMask = 2147483647;
-			dstPath = "";
-			dstSubfolderSpec = 13;
-			files = (
-				7C97B59D306DF1B500852A66 /* CiteTex.appex in Embed Foundation Extensions */,
-			);
-			name = "Embed Foundation Extensions";
-			runOnlyForDeploymentPostprocessing = 0;
-		};
-/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		7C30C422308F046F000C795B /* AGENTS.override.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = AGENTS.override.md; sourceTree = "<group>"; };
 		7C30C423308F046F000C795B /* ARCHITECTURE.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = ARCHITECTURE.md; sourceTree = "<group>"; };
 		7C30C424308F046F000C795B /* CSV_ANALYSIS.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = CSV_ANALYSIS.md; sourceTree = "<group>"; };
 		7C30C425308F046F000C795B /* LICENSE.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = LICENSE.md; sourceTree = "<group>"; };
-		7C30C426308F046F000C795B /* NOTEBOOK.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = NOTEBOOK.md; sourceTree = "<group>"; };
 		7C30C427308F046F000C795B /* PROJECTS.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = PROJECTS.md; sourceTree = "<group>"; };
 		7C30C428308F046F000C795B /* README.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = README.md; sourceTree = "<group>"; };
 		7C30C429308F046F000C795B /* THIRDPARTYNOTICES.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = THIRDPARTYNOTICES.md; sourceTree = "<group>"; };
@@ -65,48 +23,12 @@
 		7C3A884D308EC7EC0087EEB4 /* SwiftUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SwiftUI.framework; path = System/Library/Frameworks/SwiftUI.framework; sourceTree = SDKROOT; };
 		7C3CC8CE3055BB7300D76564 /* TypeNBash.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = TypeNBash.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		7C8A8B54305C903400FD348E /* .gitignore */ = {isa = PBXFileReference; lastKnownFileType = text; path = .gitignore; sourceTree = "<group>"; };
-		7C97B585306DF1B500852A66 /* CiteTex.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = CiteTex.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
-		7C3B2BF5308D35DD003C1F29 /* Exceptions for "CiteTex" folder in "TypeNBash" target */ = {
-			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
-			membershipExceptions = (
-				Info.plist,
-				Resources/_locales,
-				Resources/background.js,
-				Resources/content.js,
-				Resources/images,
-				Resources/manifest.json,
-				Resources/popup.css,
-				Resources/popup.html,
-				Resources/popup.js,
-				SafariWebExtensionHandler.swift,
-			);
-			target = 7C3CC8CD3055BB7300D76564 /* TypeNBash */;
-		};
-		7C3B2BF6308D35DD003C1F29 /* Exceptions for "CiteTex" folder in "CiteTex" target */ = {
-			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
-			membershipExceptions = (
-				Resources/_locales,
-				Resources/background.js,
-				Resources/content.js,
-				Resources/images,
-				Resources/manifest.json,
-				Resources/popup.css,
-				Resources/popup.html,
-				Resources/popup.js,
-				SafariWebExtensionHandler.swift,
-			);
-			target = 7C97B584306DF1B500852A66 /* CiteTex */;
-		};
 		7C4BBA22305BCD5F00B937A5 /* Exceptions for "TypeNBash" folder in "TypeNBash" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
-				"AppResources/MarkdownLineEditor/MarkdownLineEditor-highlight.js",
-				AppResources/MarkdownLineEditor/MarkdownLineEditor.css,
-				AppResources/MarkdownLineEditor/MarkdownLineEditor.html,
-				AppResources/MarkdownLineEditor/MarkdownLineEditor.js,
 				Info.plist,
 			);
 			target = 7C3CC8CD3055BB7300D76564 /* TypeNBash */;
@@ -119,19 +41,6 @@
 			path = Scripts;
 			sourceTree = "<group>";
 		};
-		7C3B2BEB308D35DC003C1F29 /* CiteTex */ = {
-			isa = PBXFileSystemSynchronizedRootGroup;
-			exceptions = (
-				7C3B2BF5308D35DD003C1F29 /* Exceptions for "CiteTex" folder in "TypeNBash" target */,
-				7C3B2BF6308D35DD003C1F29 /* Exceptions for "CiteTex" folder in "CiteTex" target */,
-			);
-			explicitFolders = (
-				Resources/_locales,
-				Resources/images,
-			);
-			path = CiteTex;
-			sourceTree = "<group>";
-		};
 		7C3CC8D03055BB7300D76564 /* TypeNBash */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
@@ -139,6 +48,7 @@
 			);
 			explicitFolders = (
 				AppResources/Home,
+				AppResources/Syntaxes,
 			);
 			path = TypeNBash;
 			sourceTree = "<group>";
@@ -150,30 +60,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				7C3B2C09308DBE71003C1F29 /* Sparkle in Frameworks */,
-				7CA595C9305719AD00C0FF4E /* MacUI in Frameworks */,
-				7CA595CC305719BD00C0FF4E /* EditorCore in Frameworks */,
-				7C97B570306DE31500852A66 /* BibTeXKit in Frameworks */,
-				7C97B572306DE31500852A66 /* BibTeXViewer in Frameworks */,
-				7CA595C63057198D00C0FF4E /* Syntax in Frameworks */,
-				7CB977873094FA9F0074A41E /* MarkdownEngine in Frameworks */,
-				7CA595C33057192500C0FF4E /* RealModule in Frameworks */,
-				7CA595BC305718F400C0FF4E /* ColorCode in Frameworks */,
-				7CA595C13057192500C0FF4E /* Numerics in Frameworks */,
-				7CA595BF3057192500C0FF4E /* ComplexModule in Frameworks */,
-				7CB100033058000300C0FF4E /* SwiftTerm in Frameworks */,
-				7C8A8B58305CA8EC00FD348E /* SwiftGitX in Frameworks */,
-				7CB9725B30941A570074A41E /* Textual in Frameworks */,
-				7CB9725D30941A570074A41E /* SwiftMath in Frameworks */,
-				7CB9778B3094FA9F0074A41E /* MarkdownEngineLatex in Frameworks */,
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
-		7C97B582306DF1B500852A66 /* Frameworks */ = {
-			isa = PBXFrameworksBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-				C17E00010000000000000001 /* BibTeXKit in Frameworks */,
+				7CA9710F30DDFA0D00F0ACBD /* TypeNBashPackages in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -196,12 +83,10 @@
 				7C3CC8D03055BB7300D76564 /* TypeNBash */,
 				7C3A884A308EC7EB0087EEB4 /* Frameworks */,
 				7C3CC8CF3055BB7300D76564 /* Products */,
-				7C3B2BEB308D35DC003C1F29 /* CiteTex */,
 				7C30C422308F046F000C795B /* AGENTS.override.md */,
 				7C30C423308F046F000C795B /* ARCHITECTURE.md */,
 				7C30C424308F046F000C795B /* CSV_ANALYSIS.md */,
 				7C30C425308F046F000C795B /* LICENSE.md */,
-				7C30C426308F046F000C795B /* NOTEBOOK.md */,
 				7C30C427308F046F000C795B /* PROJECTS.md */,
 				7C30C428308F046F000C795B /* README.md */,
 				7C30C42B308F04B5000C795B /* Scripts */,
@@ -214,7 +99,6 @@
 			isa = PBXGroup;
 			children = (
 				7C3CC8CE3055BB7300D76564 /* TypeNBash.app */,
-				7C97B585306DF1B500852A66 /* CiteTex.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -229,59 +113,21 @@
 				7C3CC8CA3055BB7300D76564 /* Sources */,
 				7C3CC8CB3055BB7300D76564 /* Frameworks */,
 				7C3CC8CC3055BB7300D76564 /* Resources */,
-				7C97B5A2306DF1B500852A66 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
-				7C97B59C306DF1B500852A66 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
-				7C3B2BEB308D35DC003C1F29 /* CiteTex */,
 				7C3CC8D03055BB7300D76564 /* TypeNBash */,
 			);
 			name = TypeNBash;
 			packageProductDependencies = (
-				7CA595BB305718F400C0FF4E /* ColorCode */,
-				7CA595BE3057192500C0FF4E /* ComplexModule */,
-				7CA595C03057192500C0FF4E /* Numerics */,
-				7CA595C23057192500C0FF4E /* RealModule */,
-				7CA595C53057198D00C0FF4E /* Syntax */,
-				7CA595C8305719AD00C0FF4E /* MacUI */,
-				7CA595CB305719BD00C0FF4E /* EditorCore */,
-				7CB100023058000200C0FF4E /* SwiftTerm */,
-				7C8A8B57305CA8EC00FD348E /* SwiftGitX */,
-				7C97B56F306DE31500852A66 /* BibTeXKit */,
-				7C97B571306DE31500852A66 /* BibTeXViewer */,
-				7C3B2C08308DBE71003C1F29 /* Sparkle */,
-				7CB9725C30941A570074A41E /* Textual */,
-				7CB9725E30941A570074A41E /* SwiftMath */,
-				7CB977863094FA9F0074A41E /* MarkdownEngine */,
-				7CB9778A3094FA9F0074A41E /* MarkdownEngineLatex */,
+				7CA9710E30DDFA0D00F0ACBD /* TypeNBashPackages */,
 			);
 			productName = CENTCOM;
 			productReference = 7C3CC8CE3055BB7300D76564 /* TypeNBash.app */;
 			productType = "com.apple.product-type.application";
-		};
-		7C97B584306DF1B500852A66 /* CiteTex */ = {
-			isa = PBXNativeTarget;
-			buildConfigurationList = 7C97B59E306DF1B500852A66 /* Build configuration list for PBXNativeTarget "CiteTex" */;
-			buildPhases = (
-				7C97B581306DF1B500852A66 /* Sources */,
-				7C97B582306DF1B500852A66 /* Frameworks */,
-				7C97B583306DF1B500852A66 /* Resources */,
-			);
-			buildRules = (
-			);
-			dependencies = (
-			);
-			name = CiteTex;
-			packageProductDependencies = (
-				C17E00010000000000000002 /* BibTeXKit */,
-			);
-			productName = CiteTex;
-			productReference = 7C97B585306DF1B500852A66 /* CiteTex.appex */;
-			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -296,9 +142,6 @@
 					7C3CC8CD3055BB7300D76564 = {
 						CreatedOnToolsVersion = 26.6;
 					};
-					7C97B584306DF1B500852A66 = {
-						CreatedOnToolsVersion = 27.0;
-					};
 				};
 			};
 			buildConfigurationList = 7C3CC8C93055BB7300D76564 /* Build configuration list for PBXProject "TypeNBash" */;
@@ -311,18 +154,7 @@
 			mainGroup = 7C3CC8C53055BB7300D76564;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
-				7CA595BA305718F400C0FF4E /* XCRemoteSwiftPackageReference "WFColorCode" */,
-				7CA595BD3057192500C0FF4E /* XCRemoteSwiftPackageReference "swift-numerics" */,
-				7CB100013058000100C0FF4E /* XCRemoteSwiftPackageReference "SwiftTerm" */,
-				7CA595C43057198D00C0FF4E /* XCLocalSwiftPackageReference "../CotEditor/Packages/Syntax" */,
-				7CA595C7305719AD00C0FF4E /* XCLocalSwiftPackageReference "../CotEditor/Packages/MacUI" */,
-				7CA595CA305719BD00C0FF4E /* XCLocalSwiftPackageReference "../CotEditor/Packages/EditorCore" */,
-				7C8A8B56305CA8EC00FD348E /* XCRemoteSwiftPackageReference "SwiftGitX" */,
-				7C97B56E306DE31500852A66 /* XCLocalSwiftPackageReference "../CiteTexKit" */,
-				7C3B2C07308DBE71003C1F29 /* XCRemoteSwiftPackageReference "Sparkle" */,
-				7CB9725830941A570074A41E /* XCRemoteSwiftPackageReference "textual" */,
-				7CB9725F30941A570074A41E /* XCRemoteSwiftPackageReference "SwiftMath" */,
-				7CB977853094FA9F0074A41E /* XCLocalSwiftPackageReference "../swift-markdown-engine" */,
+				7CA9710D30DDFA0D00F0ACBD /* XCLocalSwiftPackageReference "TypeNBashPackages" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 7C3CC8CF3055BB7300D76564 /* Products */;
@@ -330,20 +162,12 @@
 			projectRoot = "";
 			targets = (
 				7C3CC8CD3055BB7300D76564 /* TypeNBash */,
-				7C97B584306DF1B500852A66 /* CiteTex */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
 		7C3CC8CC3055BB7300D76564 /* Resources */ = {
-			isa = PBXResourcesBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
-		7C97B583306DF1B500852A66 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -360,22 +184,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		7C97B581306DF1B500852A66 /* Sources */ = {
-			isa = PBXSourcesBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
 /* End PBXSourcesBuildPhase section */
-
-/* Begin PBXTargetDependency section */
-		7C97B59C306DF1B500852A66 /* PBXTargetDependency */ = {
-			isa = PBXTargetDependency;
-			target = 7C97B584306DF1B500852A66 /* CiteTex */;
-			targetProxy = 7C97B59B306DF1B500852A66 /* PBXContainerItemProxy */;
-		};
-/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		7C3CC8D93055BB7300D76564 /* Debug */ = {
@@ -508,9 +317,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				AUTOMATION_APPLE_EVENTS = NO;
-				CODE_SIGN_ENTITLEMENTS = TypeNBash/TypeNBash.entitlements;
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
@@ -546,10 +353,8 @@
 				);
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
 				MARKETING_VERSION = 1.3.1;
-				OTHER_SWIFT_FLAGS = "$(inherited) -Xcc -DACCELERATE_NEW_LAPACK=1";
 				PRODUCT_BUNDLE_IDENTIFIER = VD.TypeNBash;
 				PRODUCT_NAME = "$(TARGET_NAME)";
-				REGISTER_APP_GROUPS = YES;
 				RUNTIME_EXCEPTION_ALLOW_DYLD_ENVIRONMENT_VARIABLES = NO;
 				RUNTIME_EXCEPTION_ALLOW_JIT = NO;
 				RUNTIME_EXCEPTION_ALLOW_UNSIGNED_EXECUTABLE_MEMORY = NO;
@@ -570,9 +375,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				AUTOMATION_APPLE_EVENTS = NO;
-				CODE_SIGN_ENTITLEMENTS = TypeNBash/TypeNBash.entitlements;
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
@@ -608,10 +411,8 @@
 				);
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
 				MARKETING_VERSION = 1.3.1;
-				OTHER_SWIFT_FLAGS = "$(inherited) -Xcc -DACCELERATE_NEW_LAPACK=1";
 				PRODUCT_BUNDLE_IDENTIFIER = VD.TypeNBash;
 				PRODUCT_NAME = "$(TARGET_NAME)";
-				REGISTER_APP_GROUPS = YES;
 				RUNTIME_EXCEPTION_ALLOW_DYLD_ENVIRONMENT_VARIABLES = NO;
 				RUNTIME_EXCEPTION_ALLOW_JIT = NO;
 				RUNTIME_EXCEPTION_ALLOW_UNSIGNED_EXECUTABLE_MEMORY = NO;
@@ -622,82 +423,6 @@
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) DIRECT_DISTRIBUTION";
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
-				SWIFT_EMIT_LOC_STRINGS = YES;
-				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
-				SWIFT_VERSION = 5.0;
-			};
-			name = Release;
-		};
-		7C97B59F306DF1B500852A66 /* Debug */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				APPLICATION_EXTENSION_API_ONLY = YES;
-				CODE_SIGN_ENTITLEMENTS = CiteTex/CiteTex.entitlements;
-				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1.3.1;
-				DEVELOPMENT_TEAM = URGQW7YQ67;
-				ENABLE_APP_SANDBOX = YES;
-				ENABLE_HARDENED_RUNTIME = YES;
-				ENABLE_USER_SELECTED_FILES = readonly;
-				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_FILE = CiteTex/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = CiteTex;
-				INFOPLIST_KEY_NSHumanReadableCopyright = "";
-				LD_RUNPATH_SEARCH_PATHS = (
-					"$(inherited)",
-					"@executable_path/../Frameworks",
-					"@executable_path/../../../../Frameworks",
-				);
-				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 1.3.1;
-				OTHER_LDFLAGS = (
-					"-framework",
-					SafariServices,
-				);
-				PRODUCT_BUNDLE_IDENTIFIER = VD.TypeNBash.CiteTex;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				REGISTER_APP_GROUPS = YES;
-				SKIP_INSTALL = YES;
-				STRING_CATALOG_GENERATE_SYMBOLS = YES;
-				SWIFT_APPROACHABLE_CONCURRENCY = YES;
-				SWIFT_EMIT_LOC_STRINGS = YES;
-				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
-				SWIFT_VERSION = 5.0;
-			};
-			name = Debug;
-		};
-		7C97B5A0306DF1B500852A66 /* Release */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				APPLICATION_EXTENSION_API_ONLY = YES;
-				CODE_SIGN_ENTITLEMENTS = CiteTex/CiteTex.entitlements;
-				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1.3.1;
-				DEVELOPMENT_TEAM = URGQW7YQ67;
-				ENABLE_APP_SANDBOX = YES;
-				ENABLE_HARDENED_RUNTIME = YES;
-				ENABLE_USER_SELECTED_FILES = readonly;
-				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_FILE = CiteTex/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = CiteTex;
-				INFOPLIST_KEY_NSHumanReadableCopyright = "";
-				LD_RUNPATH_SEARCH_PATHS = (
-					"$(inherited)",
-					"@executable_path/../Frameworks",
-					"@executable_path/../../../../Frameworks",
-				);
-				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 1.3.1;
-				OTHER_LDFLAGS = (
-					"-framework",
-					SafariServices,
-				);
-				PRODUCT_BUNDLE_IDENTIFIER = VD.TypeNBash.CiteTex;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				REGISTER_APP_GROUPS = YES;
-				SKIP_INSTALL = YES;
-				STRING_CATALOG_GENERATE_SYMBOLS = YES;
-				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 5.0;
@@ -834,7 +559,6 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				AUTOMATION_APPLE_EVENTS = NO;
 				CODE_SIGN_ENTITLEMENTS = TypeNBash/TypeNBashAppStore.entitlements;
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
@@ -868,10 +592,8 @@
 				);
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
 				MARKETING_VERSION = 1.3.1;
-				OTHER_SWIFT_FLAGS = "$(inherited) -Xcc -DACCELERATE_NEW_LAPACK=1";
 				PRODUCT_BUNDLE_IDENTIFIER = VD.TypeNBash.AppStore;
 				PRODUCT_NAME = "$(TARGET_NAME)";
-				REGISTER_APP_GROUPS = YES;
 				RUNTIME_EXCEPTION_ALLOW_DYLD_ENVIRONMENT_VARIABLES = NO;
 				RUNTIME_EXCEPTION_ALLOW_JIT = NO;
 				RUNTIME_EXCEPTION_ALLOW_UNSIGNED_EXECUTABLE_MEMORY = NO;
@@ -892,7 +614,6 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				AUTOMATION_APPLE_EVENTS = NO;
 				CODE_SIGN_ENTITLEMENTS = TypeNBash/TypeNBashAppStore.entitlements;
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
@@ -926,10 +647,8 @@
 				);
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
 				MARKETING_VERSION = 1.3.1;
-				OTHER_SWIFT_FLAGS = "$(inherited) -Xcc -DACCELERATE_NEW_LAPACK=1";
 				PRODUCT_BUNDLE_IDENTIFIER = VD.TypeNBash.AppStore;
 				PRODUCT_NAME = "$(TARGET_NAME)";
-				REGISTER_APP_GROUPS = YES;
 				RUNTIME_EXCEPTION_ALLOW_DYLD_ENVIRONMENT_VARIABLES = NO;
 				RUNTIME_EXCEPTION_ALLOW_JIT = NO;
 				RUNTIME_EXCEPTION_ALLOW_UNSIGNED_EXECUTABLE_MEMORY = NO;
@@ -940,82 +659,6 @@
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) APP_STORE";
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
-				SWIFT_EMIT_LOC_STRINGS = YES;
-				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
-				SWIFT_VERSION = 5.0;
-			};
-			name = AppStoreRelease;
-		};
-		B10C00000000000000000005 /* AppStoreDebug */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				APPLICATION_EXTENSION_API_ONLY = YES;
-				CODE_SIGN_ENTITLEMENTS = CiteTex/CiteTex.entitlements;
-				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1.3.1;
-				DEVELOPMENT_TEAM = URGQW7YQ67;
-				ENABLE_APP_SANDBOX = YES;
-				ENABLE_HARDENED_RUNTIME = YES;
-				ENABLE_USER_SELECTED_FILES = readonly;
-				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_FILE = CiteTex/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = CiteTex;
-				INFOPLIST_KEY_NSHumanReadableCopyright = "";
-				LD_RUNPATH_SEARCH_PATHS = (
-					"$(inherited)",
-					"@executable_path/../Frameworks",
-					"@executable_path/../../../../Frameworks",
-				);
-				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 1.3.1;
-				OTHER_LDFLAGS = (
-					"-framework",
-					SafariServices,
-				);
-				PRODUCT_BUNDLE_IDENTIFIER = VD.TypeNBash.AppStore.CiteTex;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				REGISTER_APP_GROUPS = YES;
-				SKIP_INSTALL = YES;
-				STRING_CATALOG_GENERATE_SYMBOLS = YES;
-				SWIFT_APPROACHABLE_CONCURRENCY = YES;
-				SWIFT_EMIT_LOC_STRINGS = YES;
-				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
-				SWIFT_VERSION = 5.0;
-			};
-			name = AppStoreDebug;
-		};
-		B10C00000000000000000006 /* AppStoreRelease */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				APPLICATION_EXTENSION_API_ONLY = YES;
-				CODE_SIGN_ENTITLEMENTS = CiteTex/CiteTex.entitlements;
-				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1.3.1;
-				DEVELOPMENT_TEAM = URGQW7YQ67;
-				ENABLE_APP_SANDBOX = YES;
-				ENABLE_HARDENED_RUNTIME = YES;
-				ENABLE_USER_SELECTED_FILES = readonly;
-				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_FILE = CiteTex/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = CiteTex;
-				INFOPLIST_KEY_NSHumanReadableCopyright = "";
-				LD_RUNPATH_SEARCH_PATHS = (
-					"$(inherited)",
-					"@executable_path/../Frameworks",
-					"@executable_path/../../../../Frameworks",
-				);
-				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 1.3.1;
-				OTHER_LDFLAGS = (
-					"-framework",
-					SafariServices,
-				);
-				PRODUCT_BUNDLE_IDENTIFIER = VD.TypeNBash.AppStore.CiteTex;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				REGISTER_APP_GROUPS = YES;
-				SKIP_INSTALL = YES;
-				STRING_CATALOG_GENERATE_SYMBOLS = YES;
-				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 5.0;
@@ -1047,181 +690,20 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		7C97B59E306DF1B500852A66 /* Build configuration list for PBXNativeTarget "CiteTex" */ = {
-			isa = XCConfigurationList;
-			buildConfigurations = (
-				7C97B59F306DF1B500852A66 /* Debug */,
-				B10C00000000000000000005 /* AppStoreDebug */,
-				7C97B5A0306DF1B500852A66 /* Release */,
-				B10C00000000000000000006 /* AppStoreRelease */,
-			);
-			defaultConfigurationIsVisible = 0;
-			defaultConfigurationName = Release;
-		};
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
-		7C97B56E306DE31500852A66 /* XCLocalSwiftPackageReference "../CiteTexKit" */ = {
+		7CA9710D30DDFA0D00F0ACBD /* XCLocalSwiftPackageReference "TypeNBashPackages" */ = {
 			isa = XCLocalSwiftPackageReference;
-			relativePath = ../CiteTexKit;
-		};
-		7CA595C43057198D00C0FF4E /* XCLocalSwiftPackageReference "../CotEditor/Packages/Syntax" */ = {
-			isa = XCLocalSwiftPackageReference;
-			relativePath = ../CotEditor/Packages/Syntax;
-		};
-		7CA595C7305719AD00C0FF4E /* XCLocalSwiftPackageReference "../CotEditor/Packages/MacUI" */ = {
-			isa = XCLocalSwiftPackageReference;
-			relativePath = ../CotEditor/Packages/MacUI;
-		};
-		7CA595CA305719BD00C0FF4E /* XCLocalSwiftPackageReference "../CotEditor/Packages/EditorCore" */ = {
-			isa = XCLocalSwiftPackageReference;
-			relativePath = ../CotEditor/Packages/EditorCore;
-		};
-		7CB977853094FA9F0074A41E /* XCLocalSwiftPackageReference "../swift-markdown-engine" */ = {
-			isa = XCLocalSwiftPackageReference;
-			relativePath = "../swift-markdown-engine";
+			relativePath = TypeNBashPackages;
 		};
 /* End XCLocalSwiftPackageReference section */
 
-/* Begin XCRemoteSwiftPackageReference section */
-		7C3B2C07308DBE71003C1F29 /* XCRemoteSwiftPackageReference "Sparkle" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/sparkle-project/Sparkle.git/";
-			requirement = {
-				kind = upToNextMajorVersion;
-				minimumVersion = 2.10.0;
-			};
-		};
-		7C8A8B56305CA8EC00FD348E /* XCRemoteSwiftPackageReference "SwiftGitX" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/ibrahimcetin/SwiftGitX.git";
-			requirement = {
-				kind = upToNextMajorVersion;
-				minimumVersion = 0.4.0;
-			};
-		};
-		7CA595BA305718F400C0FF4E /* XCRemoteSwiftPackageReference "WFColorCode" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/1024jp/WFColorCode.git";
-			requirement = {
-				kind = upToNextMajorVersion;
-				minimumVersion = 4.0.0;
-			};
-		};
-		7CA595BD3057192500C0FF4E /* XCRemoteSwiftPackageReference "swift-numerics" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/apple/swift-numerics.git";
-			requirement = {
-				kind = upToNextMajorVersion;
-				minimumVersion = 1.1.1;
-			};
-		};
-		7CB100013058000100C0FF4E /* XCRemoteSwiftPackageReference "SwiftTerm" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/migueldeicaza/SwiftTerm.git";
-			requirement = {
-				kind = upToNextMajorVersion;
-				minimumVersion = 1.20.0;
-			};
-		};
-		7CB9725830941A570074A41E /* XCRemoteSwiftPackageReference "textual" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/gonzalezreal/textual.git";
-			requirement = {
-				kind = upToNextMajorVersion;
-				minimumVersion = 0.5.0;
-			};
-		};
-		7CB9725F30941A570074A41E /* XCRemoteSwiftPackageReference "SwiftMath" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/mgriebling/SwiftMath";
-			requirement = {
-				kind = upToNextMajorVersion;
-				minimumVersion = 1.7.3;
-			};
-		};
-/* End XCRemoteSwiftPackageReference section */
-
 /* Begin XCSwiftPackageProductDependency section */
-		7C3B2C08308DBE71003C1F29 /* Sparkle */ = {
+		7CA9710E30DDFA0D00F0ACBD /* TypeNBashPackages */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = 7C3B2C07308DBE71003C1F29 /* XCRemoteSwiftPackageReference "Sparkle" */;
-			productName = Sparkle;
-		};
-		7C8A8B57305CA8EC00FD348E /* SwiftGitX */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 7C8A8B56305CA8EC00FD348E /* XCRemoteSwiftPackageReference "SwiftGitX" */;
-			productName = SwiftGitX;
-		};
-		7C97B56F306DE31500852A66 /* BibTeXKit */ = {
-			isa = XCSwiftPackageProductDependency;
-			productName = BibTeXKit;
-		};
-		7C97B571306DE31500852A66 /* BibTeXViewer */ = {
-			isa = XCSwiftPackageProductDependency;
-			productName = BibTeXViewer;
-		};
-		7CA595BB305718F400C0FF4E /* ColorCode */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 7CA595BA305718F400C0FF4E /* XCRemoteSwiftPackageReference "WFColorCode" */;
-			productName = ColorCode;
-		};
-		7CA595BE3057192500C0FF4E /* ComplexModule */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 7CA595BD3057192500C0FF4E /* XCRemoteSwiftPackageReference "swift-numerics" */;
-			productName = ComplexModule;
-		};
-		7CA595C03057192500C0FF4E /* Numerics */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 7CA595BD3057192500C0FF4E /* XCRemoteSwiftPackageReference "swift-numerics" */;
-			productName = Numerics;
-		};
-		7CA595C23057192500C0FF4E /* RealModule */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 7CA595BD3057192500C0FF4E /* XCRemoteSwiftPackageReference "swift-numerics" */;
-			productName = RealModule;
-		};
-		7CA595C53057198D00C0FF4E /* Syntax */ = {
-			isa = XCSwiftPackageProductDependency;
-			productName = Syntax;
-		};
-		7CA595C8305719AD00C0FF4E /* MacUI */ = {
-			isa = XCSwiftPackageProductDependency;
-			productName = MacUI;
-		};
-		7CA595CB305719BD00C0FF4E /* EditorCore */ = {
-			isa = XCSwiftPackageProductDependency;
-			productName = EditorCore;
-		};
-		7CB100023058000200C0FF4E /* SwiftTerm */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 7CB100013058000100C0FF4E /* XCRemoteSwiftPackageReference "SwiftTerm" */;
-			productName = SwiftTerm;
-		};
-		7CB9725C30941A570074A41E /* Textual */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 7CB9725830941A570074A41E /* XCRemoteSwiftPackageReference "textual" */;
-			productName = Textual;
-		};
-		7CB9725E30941A570074A41E /* SwiftMath */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 7CB9725F30941A570074A41E /* XCRemoteSwiftPackageReference "SwiftMath" */;
-			productName = SwiftMath;
-		};
-		7CB977863094FA9F0074A41E /* MarkdownEngine */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 7CB977853094FA9F0074A41E /* XCLocalSwiftPackageReference "../swift-markdown-engine" */;
-			productName = MarkdownEngine;
-		};
-		7CB9778A3094FA9F0074A41E /* MarkdownEngineLatex */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 7CB977853094FA9F0074A41E /* XCLocalSwiftPackageReference "../swift-markdown-engine" */;
-			productName = MarkdownEngineLatex;
-		};
-		C17E00010000000000000002 /* BibTeXKit */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 7C97B56E306DE31500852A66 /* XCLocalSwiftPackageReference "../CiteTexKit" */;
-			productName = BibTeXKit;
+			package = 7CA9710D30DDFA0D00F0ACBD /* XCLocalSwiftPackageReference "TypeNBashPackages" */;
+			productName = TypeNBashPackages;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

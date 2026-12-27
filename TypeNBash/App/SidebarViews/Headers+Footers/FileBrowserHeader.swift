@@ -9,49 +9,18 @@ import AppKit
 import Defaults
 import SwiftUI
 
-/// Layout and sorting, hidden files, refresh, and creating folders and files.
-struct FileBrowserActionControls: View {
-    @Bindable var model: FileBrowserModel
-
-    let action: () -> Void
-    let showsSearch: Bool
-
-
-    var body: some View {
-        DynamicLiquidGlassStrip {
-            FileBrowserViewOptionsMenu(tree: model.tree)
-            Toggle(isOn: Bindable(model.tree).showsHiddenFiles) {
-                if model.tree.showsHiddenFiles {
-                    Label {
-                        SwiftUI.Text("Showing Hidden Files")
-                    } icon: {
-                        Image(systemName: "eye.slash")
-                    }
-                } else {
-                    Label {
-                        SwiftUI.Text("Show Hidden Files")
-                    } icon: {
-                        Image(systemName: "eye")
-                    }
-                }
-            }
-            .toggleStyle(.button)
-            .buttonStyle(.glassSegment)
-            .help("Show hidden files")
-            Button("Refresh", systemImage: "arrow.clockwise") {
-                model.refresh()
-            }
-            .buttonStyle(.glassSegment)
-        }
-    }
-}
 
 /// List or tree, sort key and direction, and folders on top.
 struct FileBrowserViewOptionsMenu: View {
     @Bindable var tree: FileTreeModel
 
+
     var body: some View {
         Menu {
+            Button("Refresh", systemImage: "arrow.clockwise") {
+                tree.refresh()
+            }
+            Divider()
             Picker("Layout", selection: $tree.layout) {
                 ForEach(FileTreeLayout.allCases) { Text($0.title).tag($0) }
             }
@@ -68,11 +37,26 @@ struct FileBrowserViewOptionsMenu: View {
                 Divider()
                 Button("Collapse All") { tree.collapseAll() }
             }
+            Divider()
+            Toggle(isOn: Bindable(tree).showsHiddenFiles) {
+                if tree.showsHiddenFiles {
+                    Label {
+                        SwiftUI.Text("Showing Hidden Files")
+                    } icon: {
+                        Image(systemName: "eye.slash")
+                    }
+                } else {
+                    Label {
+                        SwiftUI.Text("Show Hidden Files")
+                    } icon: {
+                        Image(systemName: "eye")
+                    }
+                }
+            }
         } label: {
             Label("View Options", systemImage: tree.layout == .tree ? "list.bullet.indent" : "list.bullet")
         }
         .menuStyle(.button)
-        .buttonStyle(.glassSegment)
         .menuIndicator(.hidden)
         .help("View Options")
     }

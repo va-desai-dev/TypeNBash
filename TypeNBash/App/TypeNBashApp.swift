@@ -23,13 +23,10 @@ public struct AppVersion {
 @main
 struct TypeNBashApp: App {
     @State private var windows = WorkspaceWindows()
-    @State private var citeTex = CiteTexTargets.shared
 
     init() {
         AppDefaults.register()
-        #if DIRECT_DISTRIBUTION && !APP_STORE
         _ = AppUpdater.controller  // starts Sparkle's scheduled checks at launch
-        #endif
     }
 
     var body: some Scene {
@@ -82,20 +79,7 @@ struct TypeNBashApp: App {
         .restorationBehavior(.disabled)
         .commands {
             HelpCommands()
-            #if DIRECT_DISTRIBUTION && !APP_STORE
             UpdateCommands()
-            #endif
-        }
-        // In the system menu bar so the target can be switched from Safari,
-        // where no TypeNBash menu is showing. Available while a project has
-        // a Markdown document selected, matching the citations inspector.
-        MenuBarExtra("CiteTex", systemImage: "safari", isInserted: .constant(
-            windows.sessions.values.contains {
-                $0.session.activeProject != nil
-                    && $0.session.fileBrowser.supportsCitations
-            }
-        )) {
-            CiteTexMenu(targets: citeTex)
         }
         Settings {
             IDESettingsView()
@@ -245,15 +229,12 @@ final class AppTheme {
     }
 
     /// The window's backdrop: one gradient spanning every column, or the flat card.
-    var windowBackground: AnyShapeStyle {
-        gradientBackground ? AnyShapeStyle(gradientCard) : AnyShapeStyle(card)
+    var windowBackground: AnyShapeStyle { AnyShapeStyle(card)
     }
 
     /// Fill for the panes and toolbar. Clear while the gradient is on, so the
     /// single window-wide gradient shows through instead of one per pane.
-    var paneBackground: Color {
-        gradientBackground ? .clear : .card
-    }
+    var paneBackground: Color {  .card }
 
     /// The colors every editor and diff view paints with: the TypeNBash
     /// palette for `colorScheme` with each override from Settings applied.

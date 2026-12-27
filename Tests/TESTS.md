@@ -100,31 +100,6 @@ Requires a logged-in macOS GUI session. Writes a view capture to
 `/tmp/centcom-docx-preview.png`; remote Quick Look layers may not appear in that
 capture. Complex Word layout fidelity remains dependent on macOS Quick Look.
 
-# Source citation highlighting checks
-
-```sh
-python3 Tests/run-editor-checks.py /tmp/centcom-agents-build \
-  /tmp/centcom-agents-build/SourcePackages EditorCitationChecks.swift
-```
-
-Checks bracketed citation groups, UTF-16 ranges, case-sensitive keys, code and
-link exclusions, switching/reloading the active bibliography, syntax recoloring,
-typing and undo, and clearing colors when no library is loaded. Produces
-`/tmp/centcom-citation-highlights.png` from the mounted source editor.
-
-# Bibliography inspector checks
-
-```sh
-python3 Tests/run-runtime-checks.py /tmp/centcom-agents-build \
-  /tmp/centcom-agents-build/SourcePackages BibliographyInspectorChecks.swift
-```
-
-Checks Markdown-only eligibility, author/title/journal search, ordered Pandoc
-citations with duplicate keys, and selection reset. Renders long filenames,
-titles, and keys at 260 and 300 points in the app's dark scheme; screenshots are
-saved to `/tmp/centcom-bibliography-260-dark.png` and
-`/tmp/centcom-bibliography-300-dark.png` for visual inspection.
-
 # Writing statistics checks
 
 After a Debug build, run:
@@ -502,36 +477,9 @@ the SSH exclusive-create script can be exercised locally without credentials.
 
 The format and output contract are documented in `PROJECTS.md`.
 
-CSV integration checks also exercise analysis snapshots: committing pending cell
-edits, all versus filtered/sorted rows, stable source-row indices, numeric missing
-and invalid values, duplicate headers, short records, type hints, snapshot
+CSV integration checks also exercise grid snapshots: committing pending cell
+edits, all versus filtered/sorted rows, stable source-row indices, snapshot
 independence after edits, CSV serialization and closed-grid lifetime.
-
-# Analysis notebook checks
-
-The runtime runner takes a check file as an optional third argument. After the
-same Debug build:
-
-```sh
-python3 Tests/run-runtime-checks.py /tmp/centcom-projects-build \
-  /tmp/centcom-projects-build/SourcePackages AnalysisIntegrationChecks.swift
-```
-
-These pin the statistics to the values R gives for the same data — sample SD,
-type-7 quartiles, Pearson and tie-averaged Spearman, the t/F/chi-square/normal
-distribution functions to twelve significant digits, `cor.test`, `chisq.test`,
-`p.adjust`, `qt`, `t.test` in its one-sample, Welch, pooled and paired forms,
-`summary(aov(y ~ f))`, and `summary(lm(y ~ x1 + x2))` with `confint` and
-`anova` — and cover the missing
-versus unusable distinction, the three missing policies, cross-tab totals and
-exclusions, header drift and absent columns, snapshot fingerprints, sidecar
-round-tripping and validation, decoding a notebook written before significance
-testing existed, the Markdown export, and cell resolution for the console
-hand-off. The emitted R script is checked by executing it under `Rscript`, which
-is skipped when R is not installed. Each expected constant carries the R
-expression that produced it, so any of them can be regenerated with `Rscript`. The last block mounts
-`NotebookView` in a temporary window over a temporary project and runs a step
-against a file on disk. No project of yours is read or written.
 
 # BYOK agent checks
 
@@ -637,7 +585,7 @@ through Finder/Launch Services, then select the generated `workspace # café`
 folder in the native chooser. The probe uses the production launch configuration,
 folder grant, SwiftTerm host, and controller from the built app module. It has its
 own bundle identifier/container and the same file-access/network sandbox
-entitlements; it does not use the production app group. It runs commands only in
+entitlements. It runs commands only in
 the generated fixture. It creates no global Git identity and uses no credentials
 or network requests. No sandbox exceptions or unsandboxed helpers are installed.
 

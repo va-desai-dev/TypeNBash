@@ -14,26 +14,27 @@ struct ProjectSearchControls: View {
         VStack(spacing: 0) {
             // Same shape as the editor: a header row, then the find rows as its accessory,
             // so the header divider and the fields line up across the split.
-            PaneBar(spacing: 2) {
-                ProjectFindModeMenu(
-                    findString: $model.query,
-                    showsReplace: $model.showsReplacement
-                ) { replacing in
-                    if replacing { replaceFocus += 1 } else { findFocus += 1 }
+            VStack(spacing: 0) {
+                HStack(alignment: .center) {
+                    ProjectFindModeMenu(
+                        findString: $model.query,
+                        showsReplace: $model.showsReplacement
+                    ) { replacing in
+                        if replacing { replaceFocus += 1 } else { findFocus += 1 }
+                    }
+                    ProjectSearchTypeMenu(
+                        usesRegularExpression: $model.options.regularExpression)
+                    Spacer(minLength: 0)
+                    ProjectSearchOptionButton(
+                        ignoresCase: $model.options.ignoresCase, dismiss: dismiss,
+                        settings: { advancedOptions }
+                    )
                 }
-                ProjectSearchTypeMenu(
-                    usesRegularExpression: $model.options.regularExpression)
-                Spacer(minLength: 0)
-                ProjectSearchOptionButton(
-                    ignoresCase: $model.options.ignoresCase, dismiss: dismiss,
-                    settings: { advancedOptions }
-                )
-            } accessory: {
                 findRows
             }
             .disabled(model.isReplacing)
             if showsFilters {
-                PaneBar {
+                HStack(alignment: .center) {
                     VStack(alignment: .leading, spacing: 6) {
                         TextField("Include: *.swift, Sources/**", text: $model.includes)
                         TextField("Exclude: .git, build/**", text: $model.excludes)
@@ -46,7 +47,7 @@ struct ProjectSearchControls: View {
                 .help("Comma-separated paths; * matches a name, ** spans folders.")
             }
             if let message = model.message {
-                PaneBar {
+                HStack(alignment: .center) {
                     Text(message).font(.caption).foregroundStyle(.secondary)
                         .textSelection(.enabled).padding(.vertical, 6)
                 }
@@ -55,7 +56,7 @@ struct ProjectSearchControls: View {
     }
 
     private var findRows: some View {
-        PaneBar {
+        HStack(alignment: .center) {
             VStack(spacing: 4) {
                 FindField(
                     text: $model.query,
@@ -73,7 +74,6 @@ struct ProjectSearchControls: View {
                     .disabled(model.query.isEmpty)
                 }
             }
-            // One 24pt find row plus this padding is exactly `PaneBar.rowHeight`.
             .padding(.vertical, 5)
         }
         .modifier(FindBarContent())

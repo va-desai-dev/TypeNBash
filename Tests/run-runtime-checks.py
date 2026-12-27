@@ -31,7 +31,6 @@ with tempfile.TemporaryDirectory(prefix="centcom-runtime-checks-", dir="/tmp") a
     temporary = pathlib.Path(temporary)
     executable = temporary / "RuntimeChecks"
     maps = list((build / "Intermediates.noindex/GeneratedModuleMaps").glob("*.modulemap"))
-    maps += [packages / "checkouts/Yams/Sources/CYaml/include/module.modulemap"]
     command = ["xcrun", "swiftc", "-parse-as-library", "-swift-version", "5", "-target",
                f"{platform.machine()}-apple-macos{deployment_target}", "-module-cache-path", str(temporary / "ModuleCache"),
                "-I", str(products), "-Xcc", "-I" + str(packages / "checkouts/libgit2/include")]

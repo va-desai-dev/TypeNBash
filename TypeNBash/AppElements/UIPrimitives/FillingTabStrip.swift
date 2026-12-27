@@ -34,7 +34,8 @@ struct FillingTabStrip<Tab: Hashable>: NSViewRepresentable {
         control.segmentCount = tabs.count
         control.trackingMode = .selectOne
         control.segmentDistribution = .fillEqually
-        control.controlSize = .large
+        control.controlSize = .extraLarge
+        control.segmentStyle = .automatic
         if #available(macOS 27, *) {
             control.role = .tabs
         }
@@ -49,6 +50,8 @@ struct FillingTabStrip<Tab: Hashable>: NSViewRepresentable {
             }
             control.setToolTip(title(tab), forSegment: segment)
         }
+        control.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        control.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         control.setAccessibilityLabel(accessibilityLabel)
         control.target = context.coordinator
         control.action = #selector(Coordinator.selectionChanged(_:))

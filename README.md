@@ -23,7 +23,7 @@
 
 ---
 
-TypeNBash brings a text editor, terminal, file browser, web browser for previews, citation management, and an analytics notebook into a single native macOS application. Move from a script to its output, from a CSV to an analysis, or from your Mac to a remote host without leaving your workspace. All the while, you can monitor telemetry and device performance from the gorgeous inspector.
+TypeNBash brings a text editor, terminal, file browser, web browser for previews, and an editable CSV grid into a single native macOS application. Move from a script to its output, from a CSV to its source, or from your Mac to a remote host without leaving your workspace. All the while, you can monitor telemetry and device performance from the gorgeous inspector.
 
 <a id="download"></a>
 
@@ -39,8 +39,7 @@ TypeNBash brings a text editor, terminal, file browser, web browser for previews
 | :--- | :--- |
 | Operating system | macOS **26 Tahoe or later** |
 | Mac | **Apple silicon or Intel** |
-| Native CSV analysis | No Python or R installation required |
-| Optional workflows | An SSH host for remote work; R to execute R scripts |
+| Optional workflows | An SSH host for remote work; R or Python to execute scripts |
 
 <a id="workspace"></a>
 ## Many Options, One Workspace
@@ -68,12 +67,12 @@ TypeNBash brings a text editor, terminal, file browser, web browser for previews
 </tr>
 <tr>
 <td width="50%" valign="top">
-<h3>📊 Quant Tools</h3>
-<p>Run statistical tests ranging from linear models, Chi-Squares, distribution analytics, descriptives, and mean comparisons through a simplified button-based interface or R & Python notebooks if you fancy it.</p>
+<h3>📊 Data Tables</h3>
+<p>Open any CSV as an editable grid: sort and filter columns, edit cells, and copy all or filtered rows. For a point-and-click statistics suite, see WriterTex, free on the App Store.</p>
 </td>
 <td width="50%" valign="top">
 <h3>📝 Research & Revise</h3>
-<p>Markdown? Embedded Markdown previews help you write long documents and manuscripts. Harness the power of the CiteTex extension to also retrieve citations from an open Safari tab straight to your BibTeX library. Simply run a pandoc or LaTeX script yourself to convert to a formatted manuscript.</p>
+<p>Switch between Markdown source and formatted text as you write. Run Pandoc or LaTeX in the terminal to prepare a manuscript.</p>
 </td>
 </tr>
 <tr>
@@ -89,18 +88,17 @@ TypeNBash brings a text editor, terminal, file browser, web browser for previews
 </table>
 
 >[!CAUTION]
->TypeNBash requires a project workspace for accessing the notebook, GitHub, citation management, and agentic features. Home directory access lets you work on broader things; however, it lacks project-scoped features.
+>TypeNBash requires a project workspace for accessing GitHub and agentic features. Home directory access lets you work on broader things; however, it lacks project-scoped features.
 
 <a id="privacy"></a>
 
 ## Storage & Security
-*Managed* projects use small, project-relative files:
+*Managed* projects use a small, project-relative file:
 | File | Contains |
 | :-- | :-- |
 | `.typenbash.json` | Project name and output-directory setting |
-| `.typenbash-notebook.json` | Analysis steps and missing-value definitions |
 
-Opening an ordinary folder does not require adding project metadata. Notebook steps are saved, while results are recalculated on demand. Export a Markdown report to preserve a result.
+Opening an ordinary folder does not require adding project metadata.
 
 **TypeNBash ensures a scope-limited, sandboxed** workflow for any features that involve writing directories and repositories. Agentic workflows are fully restricted to working directories, with you having complete control over permissions.
 

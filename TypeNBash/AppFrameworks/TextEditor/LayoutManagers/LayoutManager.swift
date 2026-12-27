@@ -43,6 +43,7 @@ class LayoutManager: NSLayoutManager, InvisibleDrawing, ValidationIgnorable {
     // MARK: Public Properties
     
     let lineEndingScanner: LineEndingScanner
+    var foldedRanges: [NSRange] = []
     
     var usesAntialias = true
     
@@ -106,7 +107,7 @@ class LayoutManager: NSLayoutManager, InvisibleDrawing, ValidationIgnorable {
         
         fatalError("init(coder:) has not been implemented")
     }
-    
+
     
     // MARK: Layout Manager Methods
     
@@ -209,19 +210,32 @@ class LayoutManager: NSLayoutManager, InvisibleDrawing, ValidationIgnorable {
     
     
     override func setGlyphs(_ glyphs: UnsafePointer<CGGlyph>, properties props: UnsafePointer<NSLayoutManager.GlyphProperty>, characterIndexes charIndexes: UnsafePointer<Int>, font aFont: NSFont, forGlyphRange glyphRange: NSRange) {
-        
-        // fix the width of whitespace when the base font is fixed pitch.
-        let newProps = UnsafeMutablePointer(mutating: props)
-        if self.textFont.isFixedPitch {
-            for index in 0..<glyphRange.length {
-                newProps[index].subtract(.elastic)
+
+        var properties = Array(UnsafeBufferPointer(start: props, count: glyphRange.length))
+        if textFont.isFixedPitch {
+            for index in properties.indices { properties[index].remove(.elastic) }
+        }
+
+        guard !foldedRanges.isEmpty else {
+            return super.setGlyphs(glyphs, properties: properties, characterIndexes: charIndexes, font: aFont, forGlyphRange: glyphRange)
+        }
+
+        // Leave control glyphs to the typesetter so a folded newline consumes no row.
+        var displayed = Array(UnsafeBufferPointer(start: glyphs, count: glyphRange.length))
+        for index in properties.indices {
+            let character = charIndexes[index]
+            guard let fold = foldedRanges.first(where: { NSLocationInRange(character, $0) }) else { continue }
+            if character == fold.location {
+                displayed[index] = (aFont as CTFont).glyph(for: "…")
+                properties[index] = []
+            } else if !properties[index].contains(.controlCharacter) {
+                properties[index] = .null
             }
         }
-        
-        super.setGlyphs(glyphs, properties: newProps, characterIndexes: charIndexes, font: aFont, forGlyphRange: glyphRange)
+        super.setGlyphs(displayed, properties: properties, characterIndexes: charIndexes, font: aFont, forGlyphRange: glyphRange)
     }
-    
-    
+
+
     // MARK: Invisible Drawing Methods
     
     func isInvalidInvisible(_ invisible: Invisible, at characterIndex: Int) -> Bool {
@@ -287,7 +301,8 @@ extension LayoutManager: NSLayoutManagerDelegate {
     func layoutManager(_ layoutManager: NSLayoutManager, shouldUse action: NSLayoutManager.ControlCharacterAction, forControlCharacterAt charIndex: Int) -> NSLayoutManager.ControlCharacterAction {
         
         // -> Then, the glyph width can be modified in `layoutManager(_:boundingBoxForControlGlyphAt:...)`.
-        self.showsControlCharacter(at: charIndex, proposedAction: action) ? .whitespace : action
+        if foldedRanges.contains(where: { NSLocationInRange(charIndex, $0) }) { return .zeroAdvancement }
+        return self.showsControlCharacter(at: charIndex, proposedAction: action) ? .whitespace : action
     }
     
     
@@ -322,17 +337,14 @@ extension LayoutManager: NSLayoutManagerDelegate {
     /// Applies syntax highlighting on printing also.
     func layoutManager(_ layoutManager: NSLayoutManager, shouldUseTemporaryAttributes attrs: [NSAttributedString.Key: Any] = [:], forDrawingToScreen toScreen: Bool, atCharacterIndex charIndex: Int, effectiveRange effectiveCharRange: NSRangePointer?) -> [NSAttributedString.Key: Any]? {
         
-        guard toScreen, let color = attrs[.citationColor] as? NSColor else { return attrs }
-        var display = attrs
-        display[.foregroundColor] = color
-        return display
+        attrs
     }
 }
 
 
 // MARK: Private Extension
 
-private extension NSLayoutManager {
+private extension LayoutManager {
     
     /// Draw indent guides at every given indent width.
     ///
@@ -354,6 +366,7 @@ private extension NSLayoutManager {
         // find indent indexes
         var indentIndexes: [(lineRange: NSRange, indexes: [Int])] = []
         string.enumerateSubstrings(in: characterRange, options: [.byLines, .substringNotRequired]) { _, range, _, _ in
+            guard !self.foldedRanges.contains(where: { NSLocationInRange(range.location, $0) }) else { return }
             var indexes: [Int] = []
             var spaceCount = 0
             loop: for characterIndex in range.lowerBound..<range.upperBound {

@@ -23,17 +23,6 @@ struct WorkspaceSidebar: View {
             isLocal: isLocal,
             onOpenInTerminal: onOpenInTerminal
         )
-        .paneBar(.top) {
-            PaneBar {
-                FileBrowserNavigationControls(tree: model.tree)
-                Spacer()
-                FileBrowserActionControls(
-                    model: model,
-                    action: action,
-                    showsSearch: showsSearch
-                )
-            }
-        }
     }
 }
 

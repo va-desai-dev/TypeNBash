@@ -28,7 +28,6 @@ with (app / "Contents/Info.plist").open("wb") as output:
                   "CFBundleName": "Editor Checks", "CFBundlePackageType": "APPL"}, output)
 
 maps = list((build / "Intermediates.noindex/GeneratedModuleMaps").glob("*.modulemap"))
-maps += [packages / "checkouts/Yams/Sources/CYaml/include/module.modulemap"]
 command = ["xcrun", "swiftc", "-parse-as-library", "-swift-version", "5", "-target", f"{platform.machine()}-apple-macos{deployment_target}",
            "-module-cache-path", str(app.parent / "ModuleCache"), "-I", str(products), "-Xcc", "-I" + str(packages / "checkouts/libgit2/include")]
 for module_map in maps:

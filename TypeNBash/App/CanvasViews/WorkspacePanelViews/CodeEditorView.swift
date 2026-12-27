@@ -15,7 +15,6 @@ import LineEnding
 import Invisible
 import SyntaxFormat
 import SwiftUI
-import BibTeXViewer
 
 /// The source editor behind the file preview pane.
 struct CodeEditorTextView: NSViewRepresentable {
@@ -24,9 +23,9 @@ struct CodeEditorTextView: NSViewRepresentable {
     var fileURL: URL?
     var options: EditorOptions
     var session: EditorSession
+    var model: FileBrowserModel
     var savedText: String? = nil
     var comparesWithGit = true
-    var bibliography: BibLibrary? = nil
     var sourceNavigationID: UUID? = nil
 
     @Environment(\.colorScheme) private var colorScheme
@@ -69,13 +68,20 @@ struct CodeEditorTextView: NSViewRepresentable {
         textView.isAutomaticSpellingCorrectionEnabled = false
         textView.isContinuousSpellCheckingEnabled = false
         textView.smartInsertDeleteEnabled = false
+        textView.writingToolsBehavior = .none
+        textView.isAutomaticDataDetectionEnabled = false
+        textView.isAutomaticLinkDetectionEnabled = false
 
-        let scrollView = NSScrollView()
+        let scrollView = PathBarScrollView()
         scrollView.hasVerticalScroller = true
         scrollView.hasVerticalRuler = true
         scrollView.rulersVisible = true
         scrollView.borderType = .noBorder
-        scrollView.contentView.automaticallyAdjustsContentInsets = true
+        // `PathBarScrollView` owns the top inset (toolbar + bar) and applies it
+        // in the same pass that places the bar; AppKit's automatic insets
+        // would update on their own schedule and briefly disagree with it.
+        scrollView.automaticallyAdjustsContentInsets = false
+        scrollView.contentView.automaticallyAdjustsContentInsets = false
         scrollView.documentView = textView
         let ruler = LineNumberView(
             textView: textView,
@@ -85,6 +91,58 @@ struct CodeEditorTextView: NSViewRepresentable {
         ruler.diffColors = AppTheme.shared.diffColors
         scrollView.verticalRulerView = ruler
         scrollView.autoresizingMask = [.width, .height]
+        scrollView.backgroundColor = NSColor(AppTheme.shared.card)
+
+
+        // The bar reports its own height from SwiftUI. `.fixedSize` measures
+        // the content at its ideal height rather than whatever frame the host
+        // currently has, so a squeezed frame can never feed back into the
+        // measurement. This fires on every change — find bar shown, Replace
+        // row toggled, results — and on the first render of a fresh editor,
+        // which `.id(model.selectedFile)` builds on every file switch.
+        let pathBarHost = NSHostingView(
+            rootView: FilePathBar(model: model, session: session)
+                .fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { [weak scrollView] height in
+                    scrollView?.barContentHeight = height
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .background(AppTheme.shared.card)
+        )
+        pathBarHost.wantsLayer = true
+        pathBarHost.layer?.backgroundColor = NSColor(AppTheme.shared.card).cgColor
+
+        // Minimum height until SwiftUI has measured the bar.
+        let pathBarHeight: CGFloat = 28
+        pathBarHost.sizingOptions = []
+        pathBarHost.safeAreaRegions = []
+
+
+        scrollView.pathBarHeight = pathBarHeight
+        scrollView.pathBarHost = pathBarHost
+        scrollView.addSubview(pathBarHost)
+        scrollView.contentInsets.top = pathBarHeight
+
+        if let layoutManager = textView.layoutManager as? LayoutManager {
+            ruler.foldableRanges = FoldScanner.scanBraces(in: textView.string)
+            ruler.onToggleFold = { [weak ruler, weak textView, weak layoutManager] range in
+                guard let ruler, let textView, let layoutManager else { return }
+
+                if let index = layoutManager.foldedRanges.firstIndex(of: range) {
+                    layoutManager.foldedRanges.remove(at: index)
+                } else {
+                    // Process outer folds first so they hide any nested ellipses.
+                    layoutManager.foldedRanges.append(range)
+                    layoutManager.foldedRanges.sort { $0.location < $1.location }
+                }
+
+                layoutManager.invalidateGlyphs(forCharacterRange: range, changeInLength: 0, actualCharacterRange: nil)
+                layoutManager.invalidateLayout(forCharacterRange: range, actualCharacterRange: nil)
+                textView.needsDisplay = true
+                ruler.needsDisplay = true
+            }
+        }
+
 
         // Set the theme only after the text view is inside the scroll view:
         // `applyTheme()` asserts on `enclosingScrollView`.
@@ -97,7 +155,6 @@ struct CodeEditorTextView: NSViewRepresentable {
         textStorage.delegate = context.coordinator
         context.coordinator.configureSyntax(for: fileURL, textStorage: textStorage, theme: textView.theme)
         context.coordinator.updateSelection()
-        context.coordinator.citations.configure(textView: textView, library: bibliography, fileURL: fileURL)
         context.coordinator.updateChanges(savedText: savedText ?? text, fileURL: comparesWithGit ? fileURL : nil)
         session.applySourceNavigation(to: textView, fileURL: fileURL)
 
@@ -113,7 +170,9 @@ struct CodeEditorTextView: NSViewRepresentable {
         // Push external text changes in without disrupting local editing.
         if textView.string != text {
             let selection = textView.selectedRange()
+            (textView.layoutManager as? LayoutManager)?.foldedRanges.removeAll()
             textView.string = text
+            (scrollView.verticalRulerView as? LineNumberView)?.foldableRanges = FoldScanner.scanBraces(in: text)
             let length = (text as NSString).length
             let location = min(selection.location, length)
             textView.setSelectedRange(NSRange(location: location, length: min(selection.length, length - location)))
@@ -135,7 +194,6 @@ struct CodeEditorTextView: NSViewRepresentable {
 
         // Follow the file's language if it changed.
         context.coordinator.configureSyntax(for: fileURL, textStorage: textView.textStorage, theme: theme)
-        context.coordinator.citations.configure(textView: textView, library: bibliography, fileURL: fileURL)
         context.coordinator.updateChanges(savedText: savedText ?? context.coordinator.savedText,
                                           fileURL: comparesWithGit ? fileURL : nil)
         session.applySourceNavigation(to: textView, fileURL: fileURL)
@@ -144,7 +202,6 @@ struct CodeEditorTextView: NSViewRepresentable {
     static func dismantleNSView(_ scrollView: NSScrollView, coordinator: Coordinator) {
         coordinator.syntaxController?.cancel()
         coordinator.stopChanges()
-        coordinator.citations.stop()
         coordinator.textView?.delegate = nil
         coordinator.textView?.textStorage?.delegate = nil
         coordinator.releaseSession()
@@ -165,12 +222,14 @@ struct CodeEditorTextView: NSViewRepresentable {
         var text: Binding<String>
         private let session: EditorSession
         weak var textView: EditorTextView?
+        var pathBarTopConstraint: NSLayoutConstraint?
+        var pathBarHost: NSHostingView<FilePathBar>?
+
 
         private(set) var syntaxController: SyntaxController?
         private var syntaxName: String?
         var theme: Theme?
         private let changeService = EditorChangeService()
-        let citations = EditorCitationHighlighter()
         private var changeTask: Task<Void, Never>?
         private var changeFileURL: URL?
         private(set) var savedText = ""
@@ -233,9 +292,31 @@ struct CodeEditorTextView: NSViewRepresentable {
             guard let textView = notification.object as? NSTextView else { return }
             self.text.wrappedValue = textView.string
             self.syntaxController?.parseIfNeeded()
-            citations.refresh()
             refreshChanges()
+            refreshFolding(in: textView)
             updateSelection()
+        }
+
+        private func refreshFolding(in textView: NSTextView) {
+            guard
+                let rulerView = textView.enclosingScrollView?.verticalRulerView as? LineNumberView,
+                let layoutManager = textView.layoutManager as? LayoutManager
+            else { return }
+
+            let updatedRanges = FoldScanner.scanBraces(in: textView.string)
+            rulerView.foldableRanges = updatedRanges
+
+            // Edits that move a brace invalidate the corresponding fold.
+            guard !layoutManager.foldedRanges.isEmpty else { return }
+            let validRanges = Set(updatedRanges.values)
+            let previousCount = layoutManager.foldedRanges.count
+            layoutManager.foldedRanges.removeAll { !validRanges.contains($0) }
+            guard layoutManager.foldedRanges.count != previousCount else { return }
+
+            let fullRange = NSRange(location: 0, length: (textView.string as NSString).length)
+            layoutManager.invalidateGlyphs(forCharacterRange: fullRange, changeInLength: 0, actualCharacterRange: nil)
+            layoutManager.invalidateLayout(forCharacterRange: fullRange, actualCharacterRange: nil)
+            textView.needsDisplay = true
         }
 
         // MARK: Syntax highlighting
@@ -315,6 +396,139 @@ struct CodeEditorTextView: NSViewRepresentable {
         }
     }
 }
+
+enum FoldScanner {
+    static func scanBraces(in string: String) -> [Int: NSRange] {
+        let nsString = string as NSString
+        var result: [Int: NSRange] = [:]
+        var stack: [(line: Int, charIndex: Int)] = []
+        var currentLine = 1
+
+        for i in 0..<nsString.length {
+            let ch = nsString.character(at: i)
+            if ch == 10 { // '\n'
+                currentLine += 1
+            } else if ch == 123 { // '{'
+                stack.append((line: currentLine, charIndex: i))
+            } else if ch == 125, let open = stack.popLast() { // '}'
+                if currentLine > open.line {
+                    let foldStart = open.charIndex + 1
+                    let foldLength = i - foldStart
+                    if foldLength > 0 {
+                        result[open.line] = NSRange(location: foldStart, length: foldLength)
+                    }
+                }
+            }
+        }
+        return result
+    }
+}
+
+final class PathBarScrollView: NSScrollView {
+    weak var pathBarHost: NSView?
+    var pathBarHeight: CGFloat = 28
+
+    /// The bar's measured SwiftUI height (path row plus any find bar), pushed
+    /// in by `onGeometryChange`. Zero until the first measurement.
+    var barContentHeight: CGFloat = 0 {
+        didSet {
+            guard barContentHeight != oldValue else { return }
+            needsLayout = true
+        }
+    }
+
+    /// The bar's top edge follows `window.contentLayoutRect`, which moves
+    /// without resizing this view — entering/leaving full screen, and the
+    /// full-screen toolbar sliding in with the menu bar. None of those call
+    /// `layout()` here, so the bar kept a stale offset and height while the
+    /// clip view's automatic insets had already moved on.
+    private var contentLayoutObservation: NSKeyValueObservation?
+    private var windowObservers: [any NSObjectProtocol] = []
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        contentLayoutObservation = nil
+        windowObservers.forEach(NotificationCenter.default.removeObserver)
+        windowObservers = []
+        guard let window else { return }
+
+        contentLayoutObservation = window.observe(\.contentLayoutRect) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.needsLayout = true }
+        }
+        let names: [Notification.Name] = [
+            NSWindow.didEnterFullScreenNotification,
+            NSWindow.didExitFullScreenNotification,
+            NSWindow.didResizeNotification,
+        ]
+        windowObservers = names.map { name in
+            NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.needsLayout = true }
+            }
+        }
+    }
+
+    /// AppKit re-tiles on inset changes without always running `layout()`.
+    override func tile() {
+        super.tile()
+        layoutPathBar()
+    }
+
+    override func layout() {
+        super.layout()
+        layoutPathBar()
+    }
+
+    private func layoutPathBar() {
+        guard let pathBarHost else { return }
+
+        let windowTopInset: CGFloat
+        if let window = self.window {
+            let contentTopInView = convert(NSPoint(x: 0, y: window.contentLayoutRect.maxY), from: nil).y
+            windowTopInset = max(0, contentTopInView)
+        } else {
+            windowTopInset = 0
+        }
+
+        // Follow the bar's content: the find bar stacks under the path row.
+        let height = max(pathBarHeight, ceil(barContentHeight))
+
+        pathBarHost.frame = NSRect(
+            x: 0,
+            y: windowTopInset,
+            width: bounds.width,
+            height: height
+        )
+        // Keep the text below the bar; only write on change, since this
+        // re-triggers layout.
+        applyTopInset(windowTopInset + height)
+        if subviews.last !== pathBarHost {
+            addSubview(pathBarHost)
+        }
+    }
+
+    /// Sets the top inset synchronously and keeps the text anchored, so the
+    /// first lines are never left under the bar for a frame.
+    ///
+    /// - While the top of the document is showing (origin at or above 0 —
+    ///   which includes a freshly built editor, whose origin is still 0),
+    ///   the document is pinned to the new top.
+    /// - Scrolled further down, the origin moves by the change, so the line
+    ///   under the bar's old bottom edge stays right under its new one.
+    private func applyTopInset(_ top: CGFloat) {
+        let previous = contentInsets.top
+        guard previous != top else { return }
+        let clipView = contentView
+        var origin = clipView.bounds.origin
+        let showsDocumentTop = origin.y <= 0
+        contentInsets.top = top
+        origin.y = showsDocumentTop ? -top : max(origin.y - (top - previous), -top)
+        clipView.scroll(to: origin)
+        reflectScrolledClipView(clipView)
+    }
+}
+
+
+
 
 
 extension NSColor {

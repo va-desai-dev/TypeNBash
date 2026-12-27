@@ -82,7 +82,7 @@ nonisolated enum SyntaxDefinition {
     /// Loads the bundled `Syntax` with the given name.
     static func load(name: String) -> (syntax: Syntax, name: String)? {
         guard
-            let url = Bundle.main.url(forResource: name, withExtension: "cotsyntax"),
+            let url = Bundle.main.url(forResource: name, withExtension: "cotsyntax", subdirectory: "Syntaxes"),
             let wrapper = try? FileWrapper(url: url, options: .immediate),
             let syntax = try? Syntax(fileWrapper: wrapper)
         else { return nil }

@@ -20,6 +20,16 @@ struct EditorIntegrationChecks {
     }
 
     @MainActor static func run() async {
+        let mapURL = Bundle.main.url(forResource: "SyntaxMap", withExtension: "json")!
+        let map = try! JSONDecoder().decode([String: [String: [String]]].self, from: Data(contentsOf: mapURL))
+        check(!map.isEmpty, "The app includes a syntax map")
+        for name in map.keys.sorted() {
+            check(SyntaxDefinition.load(name: name) != nil, "Loads the bundled \(name) syntax")
+        }
+        for syntax in TreeSitterSyntax.allCases {
+            check((try? LanguageRegistry.shared.parser(syntax: syntax)) != nil, "Loads \(syntax.rawValue) queries")
+        }
+
         let findPasteboard = NSPasteboard(name: .find)
         let previousSearch = findPasteboard.string(forType: .string)
         defer {
@@ -158,8 +168,8 @@ struct EditorIntegrationChecks {
             return parent.subviews.compactMap { findEditor($0) }.first
         }
         let previewEditor = findEditor(previewHost)!
-        let ruler = previewEditor.enclosingScrollView!.verticalRulerView!
-        let changes = (ruler as! LineNumberView).lineChanges
+        let ruler = previewEditor.enclosingScrollView!.verticalRulerView as! LineNumberView
+        let changes = ruler.lineChanges
         check(changes.lines[2] == .modified && changes.lines[5] == .added && changes.deletions == [1],
               "Live editor bridge publishes additions, modifications, and deletion anchors")
         func coloredRows(_ bitmap: NSBitmapImageRep, matching predicate: (NSColor) -> Bool) -> Int {
@@ -191,6 +201,37 @@ struct EditorIntegrationChecks {
             previewHost.cacheDisplay(in: previewHost.bounds, to: bitmap)
             try! bitmap.representation(using: .png, properties: [:])!.write(to: URL(filePath: "/tmp/centcom-editor-preview.png"))
         }
+        let source = previewEditor.string
+        let layout = previewEditor.layoutManager as! LayoutManager
+        func clickFold(at token: String) {
+            let range = (source as NSString).range(of: token)
+            let row = ruler.convert(previewEditor.boundingRect(for: range)!, from: previewEditor)
+            let control = NSRect(x: ruler.bounds.maxX - 14, y: row.minY, width: 14, height: row.height)
+            let bitmap = ruler.bitmapImageRepForCachingDisplay(in: control)!
+            ruler.cacheDisplay(in: control, to: bitmap)
+            check(coloredRows(bitmap) { $0.redComponent > 0.4 && $0.alphaComponent > 0.5 } > 0,
+                  "Fold chevron is visible beside \(token)")
+            let point = ruler.convert(NSPoint(x: control.midX, y: control.midY), to: nil)
+            let event = NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [], timestamp: 0,
+                                           windowNumber: window.windowNumber, context: nil, eventNumber: 1,
+                                           clickCount: 1, pressure: 1)!
+            ruler.mouseDown(with: event)
+            layout.ensureLayout(for: previewEditor.textContainer!)
+        }
+        clickFold(at: "func")
+        check(layout.foldedRanges == [ruler.foldableRanges[4]!], "Clicking the inner chevron folds only the function")
+        clickFold(at: "struct")
+        var lines: [Int] = []
+        previewEditor.enumerateLineFragments(in: previewEditor.range(for: previewEditor.visibleRect)!) { _, line, _ in
+            lines.append(line)
+        }
+        check(lines == [1, 8], "Hidden lines and nested chevrons stay off the collapsed row")
+        check(abs(layout.extraLineFragmentRect.minY - layout.lineHeight) < 0.1, "Collapsed block occupies one row")
+        clickFold(at: "struct")
+        check(layout.foldedRanges == [ruler.foldableRanges[4]!], "Reopening a parent preserves its nested fold")
+        clickFold(at: "func")
+        check(layout.foldedRanges.isEmpty && previewEditor.string == source, "Unfold restores the original text")
+
         var gutterOptions = EditorOptions()
         gutterOptions.showsLineNumbers = false
         let wrappedText = String(repeating: "word ", count: 90)
@@ -200,7 +241,7 @@ struct EditorIntegrationChecks {
         await settle()
         let wrappedEditor = previewSession.textView!
         let compactRuler = wrappedEditor.enclosingScrollView!.verticalRulerView!
-        check(wrappedEditor.enclosingScrollView!.rulersVisible && compactRuler.ruleThickness == 8,
+        check(wrappedEditor.enclosingScrollView!.rulersVisible && compactRuler.ruleThickness == 12,
               "Changes remain visible in a compact gutter when line numbers are hidden")
         let wrappedBitmap = compactRuler.bitmapImageRepForCachingDisplay(in: compactRuler.bounds)!
         compactRuler.cacheDisplay(in: compactRuler.bounds, to: wrappedBitmap)

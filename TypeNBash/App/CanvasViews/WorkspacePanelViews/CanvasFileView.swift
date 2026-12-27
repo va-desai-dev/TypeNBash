@@ -7,7 +7,6 @@
 import AppKit
 import Defaults
 import SwiftUI
-import BibTeXViewer
 
 
 struct FileViewer: View {
@@ -17,7 +16,6 @@ struct FileViewer: View {
     let session: EditorSession
     /// Whether `.md` files render formatted or open in the code editor.
     var mdViewSelection: MDViewStyle = .fancy
-    var bibliography: BibLibrary? = nil
     @State private var editorIsFocused = true
 
     @AppStorage(.editorShowsInvisibles) private var showsInvisibles: Bool
@@ -35,6 +33,7 @@ struct FileViewer: View {
     var body: some View {
         previewContent
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+            .overlay { canvasEmptyOverlay }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                 model.refreshEditorGitBaseline()
             }
@@ -50,6 +49,24 @@ struct FileViewer: View {
                       tabWidth: [2, 4, 8].contains(tabWidth) ? tabWidth : 4, showsChanges: showsChanges)
     }
 
+    @ViewBuilder private var canvasEmptyOverlay: some View {
+        switch model.preview {
+            case .none:
+                ContentUnavailableView("No File Selected", systemImage: "doc",
+                                       description: Text("Select a file to preview."))
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+            case .unsupported(let message):
+                ContentUnavailableView("Preview Unavailable", systemImage: "eye.slash",
+                                       description: Text(message))
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+            case .failed(let error):
+                ContentUnavailableView("Couldn’t Open File", systemImage: "exclamationmark.triangle",
+                                       description: Text(error))
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+            default:
+                EmptyView()
+        }
+    }
 
     @ViewBuilder private var previewContent: some View {
         switch model.preview {
@@ -59,10 +76,10 @@ struct FileViewer: View {
                         get: { contents },
                         set: { model.updatePreviewText($0) }
                     ),
-                    fileURL: model.selectedFile, options: options, session: session,
+                    fileURL: model.selectedFile, options: options, session: session, model: model,
                     savedText: model.editorGitBaseline ?? model.savedPreviewText,
                     comparesWithGit: model.comparesEditorWithGit,
-                    bibliography: bibliography, sourceNavigationID: session.sourceNavigation?.id)
+                    sourceNavigationID: session.sourceNavigation?.id)
                 // Each file gets a fresh editor, grammar, and undo stack.
                 .id(model.selectedFile)
 
@@ -71,23 +88,11 @@ struct FileViewer: View {
                 // Each file gets a fresh grid, the way each file gets a
                 // fresh editor above.
                     .id(model.selectedFile)
-
-            case .unsupported(let message):
-                ContentUnavailableView {
-                    Text(message).foregroundColor(.secondary)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .init(horizontal: .center, vertical: .center))
-            case .failed(let error):
-                ContentUnavailableView {
-                    Text(error).foregroundColor(.red)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .init(horizontal: .center, vertical: .center))
-
-            case .none:
-                ContentUnavailableView {
-                    SwiftUI.Text("Select a file to preview")
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .init(horizontal: .center, vertical: .center))
+            case .none, .unsupported, .failed:
+                // The split view only keeps its toolbar translucent over a
+                // scroll view, so an empty one backs `canvasEmptyOverlay`.
+                ScrollView {}
+                    .scrollContentBackground(.hidden)
             case .document(let data):
                 DocumentPreviewView(data: data)
                     .id(model.selectedFile)
@@ -103,21 +108,19 @@ struct FileViewer: View {
                         get: { text },
                         set: { model.updatePreviewText($0) }
                     ),
-                    fileURL: model.selectedFile, options: options, session: session,
+                    fileURL: model.selectedFile, options: options, session: session, model: model,
                     savedText: model.editorGitBaseline ?? model.savedPreviewText,
                     comparesWithGit: model.comparesEditorWithGit,
-                    bibliography: bibliography, sourceNavigationID: session.sourceNavigation?.id)
+                    sourceNavigationID: session.sourceNavigation?.id)
                 .id([model.selectedFile?.absoluteString, "plain"])
             case .markdown(let text):
-                RichMarkdownEditor(
+                MarkdownEditor(
                     mdText: Binding(
                         get: { text },
                         set: { model.updatePreviewText($0) }
                     ),
                     editorIsFocused: $editorIsFocused,
-                    session: session,
-                    fileURL: model.selectedFile
-                )
+                    session: session)
                 .id(model.selectedFile)
         }
     }
@@ -136,8 +139,6 @@ struct MarkdownEditor: View {
     @Binding var editorIsFocused: Bool
     let session: EditorSession
     @State private var finder = MarkdownFindController()
-    /// The project's .bib, for green/red citation keys; nil turns the colors off.
-    var bibliography: BibLibrary? = nil
     @Environment(\.colorScheme) private var colorScheme
 
     /// Built once: the engine only reads its services when the view is made,
@@ -177,8 +178,6 @@ struct MarkdownEditor: View {
         .background(MarkdownFindBridge(finder: finder, session: session))
         // The engine doesn't follow the caret at full width; see the follower.
         .background(MarkdownEngineCaretFollower())
-        // Matched and unmatched citation keys, as in the code editor.
-        .background(MarkdownEngineCitationHighlighter(library: bibliography))
         // Code blocks take the code editor's colors, which the engine's own
         // theme doesn't carry; restyle when they change.
         .onChange(of: AppTheme.shared.editorTheme(colorScheme)) {

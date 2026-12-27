@@ -1,6 +1,5 @@
 import Foundation
 import Observation
-import BibTeXViewer
 
 /// What a window is currently hosting, as opposed to `AppStartupModes`, which
 /// is the launch *intent* chosen in the welcome window and collapses
@@ -65,27 +64,6 @@ final class WindowSession {
                     isLocal: location == .local, remoteFileSystem: fileSystem as? SSHWorkspaceFileSystem,
                     folderGrant: folderGrant)
             }
-            replaceBibliography()
-        }
-    }
-
-    /// The open project's .bib, read and written through this window's
-    /// backend. Nil outside project mode; replaced with the project or root.
-    private(set) var bibliography: BibLibrary?
-    private var citeTexTargetID: UUID?
-
-    private func replaceBibliography() {
-        if let citeTexTargetID { CiteTexTargets.shared.unregister(citeTexTargetID) }
-        citeTexTargetID = nil
-        bibliography = activeProject.map { project in
-            BibLibrary(
-                projectID: project.id,
-                root: rootDirectory,
-                access: WorkspaceBibAccess(fileSystem: fileSystem, isLocal: location == .local)
-            )
-        }
-        if let bibliography, let activeProject {
-            citeTexTargetID = CiteTexTargets.shared.register(bibliography, projectName: activeProject.name)
         }
     }
 
@@ -345,9 +323,6 @@ final class WindowSession {
         #if APP_STORE && DEBUG
         terminalConfiguration.workspaceGrant = nil
         #endif
-        if let citeTexTargetID { CiteTexTargets.shared.unregister(citeTexTargetID) }
-        citeTexTargetID = nil
-        bibliography = nil
         transitionGeneration &+= 1
         terminalGeneration &+= 1
         backend.disconnect()

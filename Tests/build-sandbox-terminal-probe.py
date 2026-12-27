@@ -48,7 +48,6 @@ frameworks = source_app / "Contents/Frameworks"
 if frameworks.exists():
     shutil.copytree(frameworks, app / "Contents/Frameworks")
 maps = list((build / "Intermediates.noindex/GeneratedModuleMaps").glob("*.modulemap"))
-maps.append(packages / "checkouts/Yams/Sources/CYaml/include/module.modulemap")
 command = ["xcrun", "swiftc", "-parse-as-library", "-swift-version", "5", "-target",
            f"{platform.machine()}-apple-macos{deployment}", "-module-cache-path", str(out / "ModuleCache"),
            "-I", str(products), "-Xcc", "-I" + str(packages / "checkouts/libgit2/include")]

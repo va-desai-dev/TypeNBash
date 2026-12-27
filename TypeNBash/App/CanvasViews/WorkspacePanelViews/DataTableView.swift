@@ -287,21 +287,15 @@ struct CSVColumnArrangementMenu: View {
 
     @State private var direction: CSVArrangement.Direction?
     @State private var filter: CSVArrangement.Filter
-    @State private var variableType: CSVArrangement.VariableFlag?
-    private let onTypeChange: (CSVArrangement.VariableFlag?) -> Void
 
     init(columnName: String,
          direction: CSVArrangement.Direction?,
          filter: CSVArrangement.Filter,
-         variableType: CSVArrangement.VariableFlag? = nil,
-         onTypeChange: @escaping (CSVArrangement.VariableFlag?) -> Void = { _ in },
          onChange: @escaping (CSVArrangement.Direction?, CSVArrangement.Filter) -> Void) {
         self.columnName = columnName
         self.onChange = onChange
         _direction = State(initialValue: direction)
         _filter = State(initialValue: filter)
-        _variableType = State(initialValue: variableType)
-        self.onTypeChange = onTypeChange
     }
 
     private var hasRules: Bool { direction != nil || filter.isActive }
@@ -315,14 +309,6 @@ struct CSVColumnArrangementMenu: View {
                 .truncationMode(.middle)
 
             Divider()
-
-            Picker("Variable type", selection: $variableType) {
-                Text("Unspecified").tag(nil as CSVArrangement.VariableFlag?)
-                ForEach(CSVArrangement.VariableFlag.allCases) { type in
-                    Text(type.rawValue).tag(Optional(type))
-                }
-            }
-            .help("Analysis hint for this open table; does not convert cells or change the CSV file")
 
             Text("Sort")
                 .font(.caption)
@@ -363,7 +349,6 @@ struct CSVColumnArrangementMenu: View {
         .padding(12)
         .frame(width: 230)
         .tint(Color.accentColor)
-        .onChange(of: variableType) { _, value in onTypeChange(value) }
         .onChange(of: direction) { _, newValue in onChange(newValue, filter) }
         .onChange(of: filter) { _, newValue in onChange(direction, newValue) }
     }
@@ -408,9 +393,7 @@ final class CSVHeaderView: NSView {
         let menu = CSVColumnArrangementMenu(
             columnName: container.storage.columns[column],
             direction: arrangement.isSorted(column) ? arrangement.sortDirection : nil,
-            filter: arrangement.filters[column] ?? CSVArrangement.Filter(),
-            variableType: container.storage.columnTypes[column],
-            onTypeChange: { [weak container] type in container?.storage.columnTypes[column] = type }
+            filter: arrangement.filters[column] ?? CSVArrangement.Filter()
         ) { [weak container] direction, filter in
             container?.setRules(column: column, direction: direction, filter: filter)
         }
@@ -536,14 +519,14 @@ final class CSVGridBodyView: NSView, NSTextFieldDelegate {
     private var selectedRow = 0
     private var selectedCol = 0
 
-    func analysisSnapshot(scope: CSVAnalysisSnapshot.Scope) throws -> CSVAnalysisSnapshot {
+    func snapshot(scope: CSVSnapshot.Scope) throws -> CSVSnapshot {
         commitEditingIfNeeded()
-        guard let container else { throw CSVAnalysisError.noTable }
+        guard let container else { throw CSVSnapshotError.noTable }
         let storage = container.storage
         let rows = scope == .allRows ? Array(storage.rows.indices) : container.arrangement.visibleRows
         let table = scope == .allRows ? storage.table
             : CSVTable(columns: storage.columns, rows: rows.map { storage.rows[$0] })
-        return CSVAnalysisSnapshot(table: table, sourceRows: rows, columnTypes: storage.columnTypes)
+        return CSVSnapshot(table: table, sourceRows: rows)
     }
 
     private var storage: CSVStorage { container?.storage ?? .empty }

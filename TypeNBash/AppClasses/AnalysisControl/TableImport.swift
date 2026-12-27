@@ -29,8 +29,6 @@ nonisolated struct CSVTable: Sendable {
 
 /// Flat, unobserved memory footprint designed to handle millions of cells instantly
 final class CSVStorage {
-    /// Analysis hints for this open table; CSV itself has no type metadata.
-    var columnTypes: [Int: CSVArrangement.VariableFlag] = [:]
     var columns: [String] = []
     var rows: [[String]] = []
 
@@ -51,7 +49,6 @@ final class CSVStorage {
     func clear() {
         columns.removeAll()
         rows.removeAll()
-        columnTypes.removeAll()
     }
 }
 
@@ -69,19 +66,6 @@ final class CSVArrangement {
         case ascending, descending
     }
 
-    nonisolated enum VariableFlag: String, CaseIterable, Identifiable, Sendable {
-        case logical = "Logical"
-        case character = "Character"
-        case double = "Double"
-        case integer = "Integer"
-        case numeric = "Numeric"
-        case datetime = "DateTime"
-        case date = "Date"
-        case time = "Time"
-        case factor = "Factor"
-        case skip = "Skip"
-        var id: String { self.rawValue }
-    }
     /// Numbers' filter conditions. The two emptiness tests take no operand,
     /// which is what `needsValue` drives in the popover.
     enum Condition: String, CaseIterable, Identifiable {

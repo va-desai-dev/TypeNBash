@@ -31,12 +31,12 @@ struct WritingStatisticsChecks {
                 if case .none = model.preview { try await Task.sleep(for: .milliseconds(10)) }
                 else { break }
             }
-            let supported = ["md", "TXT"].contains(ext)
+            let supported = ["md", "TXT", "wrtx"].contains(ext)
             precondition((model.writingText != nil) == supported)
             if supported {
                 model.updatePreviewText("Unsaved replacement has four words.")
                 precondition(model.writingText == "Unsaved replacement has four words.")
-                precondition(WritingStatistics(text: model.writingText!, markdown: ext == "md").words == 5)
+                precondition(WritingStatistics(text: model.writingText!, markdown: ext != "TXT").words == 5)
             }
         }
         let file = root.appendingPathComponent("sample.TXT")

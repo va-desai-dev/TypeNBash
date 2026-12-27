@@ -5,6 +5,7 @@
 Previous versions of this Privacy Policy are available upon request by writing to [vd@vadesai.com](mailto:vd@vadesai.com).
 
 ## Summary of Key Points
+
 This summary offers a brief overview. The full Policy follows, and the sections below control in the event of any inconsistency.
 
 1. **What we collect:** The Application does not collect personal information from you. TypeNBash is a macOS application distributed as a DMG and designed to run entirely locally, so your project content (code, documents, notebooks, and similar material) stays on your device. The Application does not send us your personal information, usage data, or telemetry. We only receive what you choose to send us, for example, when you email us for support.
@@ -26,7 +27,7 @@ TypeNBash ("TypeNBash," "we," "us," or "our") publishes a multipurpose Integrate
 
 We regard privacy as a core attribute of the product. This Privacy Policy (the "Policy") sets out what personal information we receive (which is limited to what you choose to send us), how we use and disclose it, and what rights and choices are available to you. We have drafted it to be read and understood, not merely to be filed.
 
-Scope. This Policy applies to personal information that we receive through the Application (and its packaged CiteTex extension), our website at (the "Website") [https://typenbash.xyz](), and our related support communications (collectively, the "Services"). It does not govern the practices of third parties, including GitHub, or any application you preview through the Application's WebKit component. Those parties are subject to their own policies.
+Scope. This Policy applies to personal information that we receive through the Application, our website at (the "Website") [https://typenbash.xyz](), and our related support communications (collectively, the "Services"). It does not govern the practices of third parties, including GitHub, or any application you preview through the Application's WebKit component. Those parties are subject to their own policies.
 
 Questions. Privacy inquiries may be directed to [vd@vadesai.com](mailto: vd@vadesai.com).
 

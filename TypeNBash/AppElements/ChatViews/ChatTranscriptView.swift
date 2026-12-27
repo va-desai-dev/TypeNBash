@@ -10,83 +10,69 @@ struct ChatTranscriptView<RowContent: View>: View {
     let barHeight: CGFloat
     @ViewBuilder let rowContent: (ChatMessage) -> RowContent
 
-    private var revision: TailRevision {
-        TailRevision(
-            contentLength: (messages.last?.blocks.count ?? 0) + (messages.last?.liveText.count ?? 0),
-            thinkingLength: messages.last?.liveReasoning.count ?? 0,
-            isWaiting: isWaiting ?? false
-        )
-    }
+
+
+    // The eager VStack lays out every row it holds, so only the newest page is
+    // built. Streaming stayed smooth at 300 seeded turns and fell to ~22 fps at
+    // 1,000 (ChatLayoutLab bench). Resets per session via the caller's .id.
+    private static var pageSize: Int { 150 }
+    @State private var visibleCount = Self.pageSize
+    // The row that was oldest before a page load. The bottom anchor does not
+    // hold a reader parked at the top, so the scroll is restored to this row.
+    @State private var pageAnchor: ChatMessage.ID?
+    @State private var showScrollToBottom = false
+
 
     var body: some View {
-        GeometryReader { viewport in
-            ScrollViewReader { scrollProxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 14) {
-                        ForEach(messages) { message in
-                            rowContent(message)
-                        }
+            assistantTranscript
+    }
 
-                        if isWaiting ?? false {
-                            WaitingForModelRow()
-                        }
-
-                        // A concrete semantic tail gives ScrollViewReader an exact
-                        // destination even while LazyVStack realizes distant rows.
-                        Color.clear
-                            .frame(height: 1)
-                            .id(TranscriptAnchor.tail)
+    private var assistantTranscript: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    ForEach(messages.suffix(visibleCount)) { message in
+                        rowContent(message)
                     }
+                    if isWaiting ?? false {
+                        WaitingForModelRow()
+                    }
+                    Color.clear
+                        .frame(height: 1)
+                        .id("assistant-bottom")
                 }
-                .defaultScrollAnchor(.bottom)
-                .contentMargins(.horizontal, 12, for: .scrollContent)
-                .contentMargins(.top, 6, for: .scrollContent)
-                .contentMargins(.bottom, 6, for: .scrollContent)
-                .scrollDismissesKeyboard(.interactively)
-                .scrollBounceBehavior(.basedOnSize)
-                .scrollEdgeEffectStyle(.soft, for: .vertical)
-                .task(id: scrollRequest(in: viewport.size)) {
-                    // Yield once so LazyVStack and the native safe-area bar finish
-                    // the same layout pass. This is scheduling, not a timed retry.
-                    await Task.yield()
-                    scrollToTail(using: scrollProxy)
+                .padding(.horizontal, 16)
+            }
+            .defaultScrollAnchor(.bottom)
+            .scrollDismissesKeyboard(.interactively)
+            .scrollEdgeEffectStyle(.soft, for: .vertical)
+            .safeAreaInset(edge: .top, alignment: .center) {
+                if messages.count > visibleCount {
+                    Button("Load earlier messages") {
+                        pageAnchor = messages.suffix(visibleCount).first?.id
+                        visibleCount += Self.pageSize
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .font(.callout)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .accessibilityHint("Shows up to \(Self.pageSize) older messages")
+                }
+            }
+            .onChange(of: visibleCount) {
+                guard let pageAnchor else { return }
+                proxy.scrollTo(pageAnchor, anchor: .top)
+            }
+            .onAppear {
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(30))
+                    proxy.scrollTo("assistant-bottom", anchor: .bottom)
                 }
             }
         }
     }
-
-    private func scrollRequest(in viewportSize: CGSize) -> ScrollRequest {
-        ScrollRequest(
-            revision: revision,
-            viewportSize: viewportSize,
-            barHeight: barHeight
-        )
-    }
-
-    private func scrollToTail(using proxy: ScrollViewProxy) {
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction) {
-            proxy.scrollTo(TranscriptAnchor.tail, anchor: .bottom)
-        }
-    }
 }
 
-private enum TranscriptAnchor: Hashable {
-    case tail
-}
-
-private struct TailRevision: Hashable {
-    let contentLength: Int
-    let thinkingLength: Int
-    let isWaiting: Bool
-}
-
-private struct ScrollRequest: Hashable {
-    let revision: TailRevision
-    let viewportSize: CGSize
-    let barHeight: CGFloat
-}
 
 private struct WaitingForModelRow: View {
 

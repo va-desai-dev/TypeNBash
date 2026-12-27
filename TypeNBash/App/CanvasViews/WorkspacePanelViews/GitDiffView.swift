@@ -26,13 +26,9 @@ struct GitDiffView: View {
     var body: some View {
         comparison
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-            .paneBar(.top) {
-                PaneBar {
-                    Spacer()
-                    GitDiffRefreshButton(model: model)
-                }
-            }
-            .paneBar(.top) {
+            // Over the pane, not in it, as in the sidebars and inspector.
+            .overlay { diffEmptyOverlay }
+            .paneBar(.bottom) {
                 if showsFooter {
                     PaneBar(edge: .bottom) {
                         GitDiffStatusLabel(model: model)
@@ -43,20 +39,15 @@ struct GitDiffView: View {
             }
     }
 
-    /// The file the comparison is currently showing, for the deleted badge.
-    private var file: GitDiffFile? {
-        guard let result = model.result else { return nil }
-        return result.files.first { $0.path == result.selectedPath }
+    /// The rows to show, or nil while loading, failed, or empty.
+    private var shownResult: GitDiffResult? {
+        guard !model.isLoading, model.errorMessage == nil,
+              let result = model.result, !result.rows.isEmpty else { return nil }
+        return result
     }
 
     @ViewBuilder private var comparison: some View {
-        if model.isLoading {
-            ProgressView("Loading changes…")
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if let error = model.errorMessage {
-            ContentUnavailableView("Comparison unavailable", systemImage: "exclamationmark.triangle",
-                                   description: Text(error))
-        } else if let result = model.result, !result.rows.isEmpty {
+        if let result = shownResult {
             let contentKey = "\(model.scope.rawValue)|\(result.selectedPath ?? "")|\(result.rows.count)"
             GitDiffTextPane(
                 rows: result.rows,
@@ -69,12 +60,33 @@ struct GitDiffView: View {
             // color — see `GitDiffTextPane.makeNSView(context:)`.
             .id(contentKey)
         } else {
-            ContentUnavailableView("Changes", systemImage: "arrow.left.arrow.right",
-                                   description: Text(model.result?.message ?? "Select a changed file."))
-            .frame(alignment: .center)
+            // The split view only keeps its toolbar translucent over a scroll
+            // view, so an empty one backs `diffEmptyOverlay`.
+            ScrollView {}
+                .scrollContentBackground(.hidden)
         }
     }
 
+    @ViewBuilder private var diffEmptyOverlay: some View {
+        if model.isLoading {
+            ProgressView("Loading changes…")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if let error = model.errorMessage {
+            ContentUnavailableView("Comparison unavailable", systemImage: "exclamationmark.triangle",
+                                   description: Text(error))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if shownResult == nil {
+            ContentUnavailableView("Changes", systemImage: "arrow.left.arrow.right",
+                                   description: Text(model.result?.message ?? "Select a changed file."))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    /// The file the comparison is currently showing, for the deleted badge.
+    private var file: GitDiffFile? {
+        guard let result = model.result else { return nil }
+        return result.files.first { $0.path == result.selectedPath }
+    }
 }
 
 struct GitDiffRefreshButton: View {
@@ -84,7 +96,6 @@ struct GitDiffRefreshButton: View {
         Button("Refresh", systemImage: "arrow.clockwise") {
             Task { await model.refresh() }
         }
-        .buttonStyle(.glassButton)
         .disabled(model.isLoading)
     }
 }

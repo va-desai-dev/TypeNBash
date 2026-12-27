@@ -8,25 +8,23 @@ struct ProjectSearchView: View {
     let files: FileBrowserModel
 
     var body: some View {
-        Group {
-            if model.results.isEmpty {
-                ContentUnavailableView(model.query.isEmpty ? "Search this project" : model.isSearching ? "Searching…" : "No matches",
-                    systemImage: "magnifyingglass",
-                    description: Text("Search text files inside the project root."))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if model.visibleResults.isEmpty {
-                ContentUnavailableView("No matching files", systemImage: "line.3.horizontal.decrease",
-                    description: Text("No file with matches has “\(model.pathFilter)” in its path."))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                List(model.visibleResults) { file in
-                    ProjectSearchFileRow(model: model, file: file, onOpen: onOpen)
-                }
-            }
+        List(model.visibleResults) { file in
+            ProjectSearchFileRow(model: model, file: file, onOpen: onOpen)
         }
         .scrollContentBackground(.hidden)
-        .paneBar(.top) {
-            ProjectSearchControls(model: model)
+        .overlay(alignment: .center) {
+            if model.results.isEmpty {
+                ContentUnavailableView(model.query.isEmpty ? "Search this project" : model.isSearching ? "Searching…" : "No matches",
+                                       systemImage: "magnifyingglass",
+                                       description: Text("Search text files inside the project root."))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if model.visibleResults.isEmpty {
+                ContentUnavailableView(
+                    "No matching files",
+                    systemImage: "line.3.horizontal.decrease",
+                                       description: Text("No file with matches has “\(model.pathFilter)” in its path."))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
         }
         .sheet(item: $model.review) { review in
             ProjectReplacementReviewView(model: model, review: review)

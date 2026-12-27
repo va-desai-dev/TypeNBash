@@ -72,9 +72,18 @@ extension NSTextView {
         var index = range.lowerBound
         var lineNumber = self.lineNumber(at: index)
         
+        let folds = (layoutManager as? LayoutManager)?.foldedRanges ?? []
+
         // enumerate visible line numbers
         while index < range.upperBound {  // process logical lines
             let lineRange = self.lineRange(at: index)
+            // Folded lines share their opening line's fragment. Resume after the closing brace.
+            if let fold = folds.first(where: { ($0.location...$0.upperBound).contains(lineRange.location) }),
+               fold.upperBound < length {
+                index = self.lineRange(at: fold.upperBound).upperBound
+                lineNumber = self.lineNumber(at: fold.upperBound) + 1
+                continue
+            }
             let lineGlyphIndex = layoutManager.glyphIndexForCharacter(at: lineRange.lowerBound)
             let lineRect = layoutManager.lineFragmentRect(forGlyphAt: lineGlyphIndex, effectiveRange: nil, withoutAdditionalLayout: true)
             let isSelected: Bool = selectedRanges.contains {

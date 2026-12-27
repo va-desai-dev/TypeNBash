@@ -143,19 +143,12 @@ struct TerminalHostView: NSViewRepresentable {
         host.terminal.processDelegate = context.coordinator
 
         let configuration = configuration
-        var integrationDirectory = configuration.installsLocalShellIntegration
+        let integrationDirectory = configuration.installsLocalShellIntegration
             ? TerminalShellIntegration.makeZDOTDIR() : nil
-        var environment = Self.environment(for: configuration, integrationDirectory: integrationDirectory)
-        #if APP_STORE && DEBUG
-        do {
-            let launch = try SandboxTerminalLaunch.prepare(configuration)
-            integrationDirectory = launch.directory
-            environment = launch.environment
-        } catch {
-            host.terminal.feed(text: "Console could not start: \(error.localizedDescription)\r\n")
-            return host
-        }
-        #endif
+        let environment = Self.environment(
+            for: configuration,
+            integrationDirectory: integrationDirectory
+        )
         context.coordinator.integrationDirectory = integrationDirectory
         let controller = controller
         controller.attach(host.terminal)
@@ -164,7 +157,6 @@ struct TerminalHostView: NSViewRepresentable {
             // `arguments` carries argv in full, so element 0 is argv[0] — "-zsh"
             // for a login shell, "ssh" for a remote session — and SwiftTerm takes
             // that separately as `execName`.
-            #if (DIRECT_DISTRIBUTION && !APP_STORE) || (APP_STORE && DEBUG)
             terminal.startProcess(
                 executable: configuration.executablePath,
                 args: Array(configuration.arguments.dropFirst()),
@@ -172,19 +164,11 @@ struct TerminalHostView: NSViewRepresentable {
                 execName: configuration.arguments.first,
                 currentDirectory: configuration.workingDirectory.path(percentEncoded: false)
             )
-            #if APP_STORE && DEBUG
-            // App Sandbox rejects the slave-side setup in forkpty. Setting the
-            // size on the parent's master works; otherwise startup is 0 × 0
-            // until the first window resize. This does not restore job control.
-            var size = terminal.getWindowSize()
-            _ = PseudoTerminalHelpers.setWinSize(masterPtyDescriptor: terminal.process.childfd, windowSize: &size)
-            #endif
             // Anything queued while the view was still being laid out — an
             // "Open in Terminal" that triggered the switch to this pane, say —
             // is replayed now. The pty buffers it until the shell finishes
             // sourcing its rc files.
             controller.markReady(terminal)
-            #endif
         }
 
         return host

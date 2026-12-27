@@ -13,13 +13,6 @@ struct TerminalLaunchConfiguration: Sendable {
     static func localShell(
         workingDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
     ) -> TerminalLaunchConfiguration {
-        #if APP_STORE
-        TerminalLaunchConfiguration(
-            executablePath: "/bin/zsh", arguments: ["zsh", "-d", "-i"],
-            environmentOverrides: [:], workingDirectory: workingDirectory,
-            installsLocalShellIntegration: false
-        )
-        #else
         TerminalLaunchConfiguration(
             executablePath: "/bin/zsh",
             arguments: ["-zsh", "-i"],
@@ -28,6 +21,5 @@ struct TerminalLaunchConfiguration: Sendable {
             workingDirectory: workingDirectory,
             installsLocalShellIntegration: true
         )
-        #endif
     }
 }

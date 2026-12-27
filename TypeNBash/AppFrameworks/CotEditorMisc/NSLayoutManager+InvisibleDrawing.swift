@@ -81,6 +81,8 @@ extension InvisibleDrawing {
         NSGraphicsContext.saveGraphicsState()
         self.invisiblesColor.set()
         
+        let folds = (self as? LayoutManager)?.foldedRanges ?? []
+
         // draw invisibles glyph by glyph
         let characterRange = self.characterRange(forGlyphRange: glyphsToShow, actualGlyphRange: nil)
         var lastCodeUnit: unichar? = (characterRange.lowerBound > 0)
@@ -93,6 +95,7 @@ extension InvisibleDrawing {
             guard
                 let invisible = Invisible(codeUnit: codeUnit),
                 types.contains(invisible),
+                !folds.contains(where: { NSLocationInRange(charIndex, $0) }),
                 !(codeUnit == 0xA && lastCodeUnit == 0xD)  // skip LF for CRLF
             else { continue }
             

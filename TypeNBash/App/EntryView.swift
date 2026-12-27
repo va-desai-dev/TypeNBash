@@ -150,10 +150,6 @@ struct StartupDashboardView: View {
                     ProgressView().controlSize(.small)
                     Button("Cancel", role: .cancel) { router.projects.cancel() }
                 }
-                Spacer()
-                Button("Open Home", action: router.openHome)
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(router.projects.isBusy)
             }
         }
         .padding(.horizontal, 20)

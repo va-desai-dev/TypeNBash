@@ -3,7 +3,7 @@ import SwiftUI
 import Defaults
 import TextFind
 
-/// Keeps the editor's find notification bridge mounted even while its bar is closed.
+/// The editor's inline Find & Replace bar, mounted only while it is presented.
 struct EditorFindBar: View {
     let session: EditorSession
     @Bindable private var settings: TextFinderSettings = .shared
@@ -16,70 +16,60 @@ struct EditorFindBar: View {
     @State private var result: FindResult?
     @State private var showsResults = false
     @State private var resultModel = FindPanelResultView.Model()
-    @State private var showObserver: NotificationCenter.ObservationToken?
     @State private var resultObserver: NotificationCenter.ObservationToken?
     @State private var allResultsObserver: NotificationCenter.ObservationToken?
 
     var body: some View {
-        VStack(spacing: 0) {
-            if session.isFindBarPresented {
-                // Fields in one column, actions in another. The action column is pinned to
-                // its widest row's natural width and every row's buttons stretch to fill it,
-                // so both fields end at the same x and the buttons sit flush with them.
-                // A `PaneBar` like every other bar, so its height, fill and divider match
-                // the sidebar's search header across the split.
-                PaneBar(spacing: 6) {
-                    VStack(spacing: 4) {
-                        FindField(text: $settings.findString, placeholder: "Find", systemImage: "magnifyingglass",
-                                  identifier: "editor.search.query",
-                                  message: result?.action == .find ? (result?.positionMessage ?? result?.message) : nil,
-                                  focusRequest: session.findFocusRequest + findFocus,
-                                  onSubmit: { session.performFind(NSEvent.modifierFlags.contains(.shift) ? .previousMatch : .nextMatch) },
-                                  onDismiss: session.dismissFind) {
-                            modeMenu
-                        } trailing: {
-                            MatchCaseToggle(ignoresCase: $ignoresCase)
-                            Divider().opacity(0.5)
-                            optionsMenu
-                        }
-                        if showsReplace {
-                            FindField(text: $settings.replacementString, placeholder: "Replace with", systemImage: "pencil",
-                                      identifier: "search.replacement",
-                                      message: result?.action == .replace ? result?.message : nil,
-                                      focusRequest: replaceFocus,
-                                      onSubmit: { session.performFind(.replaceAndFind) },
-                                      onDismiss: session.dismissFind) {
-                                Text("With")
-                            } trailing: {
-                                optionsMenu
-                            }
-                            .disabled(settings.findString.isEmpty)
-                        }
-                    }
-                    .padding(.vertical, 5)
-                    VStack(alignment: .trailing , spacing: 4) {
-                        navigationButtons
-                            .frame(height: FindBarContent.rowHeight)
-                        if showsReplace {
-                            ControlGroup {
-                                Button { session.performFind(.replaceAndFind) } label: { Text("Replace").fillsFindRow() }
-                                    .help("Replace this match, then find the next one.")
-                                Button { session.performFind(.replaceAll) } label: { Text("All").fillsFindRow() }
-                                    .help("Replace every match.")
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                            .frame(height: FindBarContent.rowHeight)
-                            .disabled(settings.findString.isEmpty)
-                        }
-                    }
-                    .fixedSize(horizontal: true, vertical: false)
+        PaneBar(spacing: 6) {
+            VStack(spacing: 4) {
+                FindField(text: $settings.findString, placeholder: "Find", systemImage: "magnifyingglass",
+                          identifier: "editor.search.query",
+                          message: result?.action == .find ? (result?.positionMessage ?? result?.message) : nil,
+                          focusRequest: session.findFocusRequest + findFocus,
+                          onSubmit: { session.performFind(NSEvent.modifierFlags.contains(.shift) ? .previousMatch : .nextMatch) },
+                          onDismiss: session.dismissFind) {
+                    modeMenu
+                } trailing: {
+                    MatchCaseToggle(ignoresCase: $ignoresCase)
+                    Divider().opacity(0.5)
+                    optionsMenu
                 }
-                .modifier(FindBarContent())
-                .onExitCommand(perform: session.dismissFind)
-                .onAppear { findFocus += 1; session.incrementalSearch() }
+                if showsReplace {
+                    FindField(text: $settings.replacementString, placeholder: "Replace with", systemImage: "pencil",
+                              identifier: "search.replacement",
+                              message: result?.action == .replace ? result?.message : nil,
+                              focusRequest: replaceFocus,
+                              onSubmit: { session.performFind(.replaceAndFind) },
+                              onDismiss: session.dismissFind) {
+                        Text("With")
+                    } trailing: {
+                        optionsMenu
+                    }
+                    .disabled(settings.findString.isEmpty)
+                }
             }
+            .padding(.vertical, 5)
+            VStack(alignment: .trailing , spacing: 4) {
+                navigationButtons
+                    .frame(height: FindBarContent.rowHeight)
+                if showsReplace {
+                    ControlGroup {
+                        Button { session.performFind(.replaceAndFind) } label: { Text("Replace").fillsFindRow() }
+                            .help("Replace this match, then find the next one.")
+                        Button { session.performFind(.replaceAll) } label: { Text("All").fillsFindRow() }
+                            .help("Replace every match.")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .frame(height: FindBarContent.rowHeight)
+                    .disabled(settings.findString.isEmpty)
+                }
+            }
+            .fixedSize(horizontal: true, vertical: false)
         }
+        .modifier(FindBarContent())
+        .onExitCommand(perform: session.dismissFind)
+        .onAppear { findFocus += 1; session.incrementalSearch() }
         .onChange(of: settings.findString) {
             result = nil
             guard session.isFindBarPresented, settings.shouldSearchIncrementally,
@@ -98,11 +88,9 @@ struct EditorFindBar: View {
             }
         }
         .onAppear {
-            guard showObserver == nil else { return }
-            showObserver = NotificationCenter.default.addObserver(for: TextFinder.ShowFindInterfaceMessage.self) { message in
-                guard let client = message.client, client === session.findTextView else { return }
-                session.find()
-            }
+            // ⌘F itself is observed by `EditorSession`: this bar only exists
+            // once it is presented, so it cannot be what opens it.
+            guard resultObserver == nil else { return }
             resultObserver = NotificationCenter.default.addObserver(for: TextFinder.DidFindMessage.self) { message in
                 guard session.isFindBarPresented, let textView = session.findTextView,
                       message.clientIdentifier == ObjectIdentifier(textView) else { return }
@@ -117,7 +105,6 @@ struct EditorFindBar: View {
             }
         }
         .onDisappear {
-            showObserver = nil
             resultObserver = nil
             allResultsObserver = nil
         }

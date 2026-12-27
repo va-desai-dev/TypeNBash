@@ -5,7 +5,6 @@ enum AppStartupModes: String, CaseIterable, Identifiable, Sendable, Hashable {
     case projectNew = "Project Space"
     case projectOpen = "Open Project"
     case ssh = "SSH"
-    case free = "Home"
 
     var id: Self { self }
 }
@@ -49,7 +48,7 @@ final class AppRouter {
     }
     enum Route: String, Hashable, Decodable { case entry, sshSetup, projectSetup, workspace }
     private(set) var route: Route = .entry
-    var startupMode: AppStartupModes = .free
+    var startupMode: AppStartupModes = .projectNew
     var startupLocation: StartupLocation = .local {
         didSet {
             guard startupLocation != oldValue else { return }
@@ -75,9 +74,6 @@ final class AppRouter {
         guard route == .entry, !projects.isBusy else { return }
         startupMode = mode
         switch mode {
-        case .free:
-            if session.location != .local { session.disconnectToLocal() }
-            route = .workspace
         case .ssh:
             startupLocation = .ssh
             route = .sshSetup
@@ -106,15 +102,6 @@ final class AppRouter {
         launch(.projectOpen)
     }
 
-    func openHome() {
-        guard route == .entry, !projects.isBusy else { return }
-        if startupLocation == .ssh {
-            selectedSSHProfileID = selectedSSHProfile?.id ?? profiles.profiles.first?.id
-            launch(.ssh)
-        } else {
-            launch(.free)
-        }
-    }
 
     func newProject() {
         guard route == .entry, !projects.isBusy else { return }

@@ -197,7 +197,7 @@ final class EditorTextView: NSTextView, CurrentLineHighlighting, MultiCursorEdit
         super.init(frame: frameRect, textContainer: textContainer)
         
         self.identifier = NSUserInterfaceItemIdentifier("EditorTextView")
-        
+
         self.textFinder.client = self
         
         // set layout values (wraps lines)
@@ -212,12 +212,23 @@ final class EditorTextView: NSTextView, CurrentLineHighlighting, MultiCursorEdit
         self.isRichText = false
         self.allowedWritingToolsResultOptions = .plainText
         self.linkTextAttributes?.removeValue(forKey: .foregroundColor)
-        
+
         // avoid AppKit falling back to Last Resort while fixing attributes during the initial setup
         self.typingAttributes[.font] = self.font ?? .systemFont(ofSize: 0)
+
+        // `LayoutManager` starts non-contiguous; settle it for the loaded text now
+        // rather than on the first edit, or an untouched file keeps an estimated
+        // document height that clips fast momentum scrolling.
+        self.invalidateNonContiguousLayout()
     }
-    
-    
+
+
+    override var string: String {
+
+        didSet { self.invalidateNonContiguousLayout() }
+    }
+
+
     required init?(coder: NSCoder) {
         
         fatalError("init(coder:) has not been implemented")
@@ -233,8 +244,29 @@ final class EditorTextView: NSTextView, CurrentLineHighlighting, MultiCursorEdit
         coder.encode(self.tabWidth, forKey: SerializationKey.tabWidth)
         coder.encode(self.insertionLocations, forKey: SerializationKey.insertionLocations)
     }
-    
-    
+
+    override func addGestureRecognizer(_ gestureRecognizer: NSGestureRecognizer) {
+        // NSTextView drives Force Click Look Up / Quick Look / data-detector previews through a
+        // private `NSImmediateActionGestureRecognizer` it installs on itself. Never install it,
+        // so a deep press is just a click. The class is private, so match by name.
+        let className = NSStringFromClass(type(of: gestureRecognizer))
+        if className.contains("ImmediateAction") || className.contains("LookUp") || className.contains("QuickLook") {
+            return
+        }
+        super.addGestureRecognizer(gestureRecognizer)
+    }
+
+    // Three-finger tap / Force Click fall back to the responder method; swallow it.
+    // The trackpad's stage-2 haptic is left intact (default pressure configuration) — only the
+    // popovers it would open are suppressed, matching Xcode.
+    override func quickLook(with event: NSEvent) {}
+    override func pressureChange(with event: NSEvent) {}
+
+    // Every Look Up path (Force Click, three-finger tap, Services) ends here; never show the
+    // dictionary popover over code.
+    override func showDefinition(for attrString: NSAttributedString?, at textBaselineOrigin: NSPoint) {}
+    override func showDefinition(for attrString: NSAttributedString?, range targetRange: NSRange, options: [NSView.DefinitionOptionKey: Any]? = nil, baselineOriginProvider originProvider: ((NSRange) -> NSPoint)? = nil) {}
+
     override func restoreState(with coder: NSCoder) {
         
         super.restoreState(with: coder)

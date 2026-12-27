@@ -14,59 +14,10 @@ import TextEditing
     var syntaxController: SyntaxController?
     var position = "Ln 1, Col 1"
     var selectedFontTraits: NSFontTraitMask = []
-    var selectedTextDecorations: MarkdownTextDecoration = []
     var selectedHeadingLevel: Int? = 0
     var canSetHeadingLevel = false
-    var selectedListKind: MarkdownListKind?
     var selectionContainsList = false
     var canSetListKind = false
-
-    func updateFormattingState(from view: MarkdownRichTextView) {
-        selectedFontTraits = view.selectedFontTraits
-        selectedTextDecorations = view.selectedTextDecorations
-        let heading = view.headingSelection
-        selectedHeadingLevel = heading.level
-        canSetHeadingLevel = heading.canApply
-        let list = view.listSelection
-        selectedListKind = list.kind
-        selectionContainsList = list.containsList
-        canSetListKind = list.canApply
-    }
-
-    func setListKind(_ kind: MarkdownListKind) {
-        guard let view = markdownFinder?.textView as? MarkdownRichTextView, let window = view.window else { return }
-        window.makeFirstResponder(view)
-        view.setListKind(kind)
-        updateFormattingState(from: view)
-    }
-
-    func setBodyStyle() {
-        guard let view = markdownFinder?.textView as? MarkdownRichTextView, let window = view.window else { return }
-        window.makeFirstResponder(view)
-        view.setBodyStyle()
-        updateFormattingState(from: view)
-    }
-
-    func setFontTrait(_ trait: NSFontTraitMask, enabled: Bool) {
-        guard let view = markdownFinder?.textView as? MarkdownRichTextView, let window = view.window else { return }
-        window.makeFirstResponder(view)
-        view.setFontTrait(trait, enabled: enabled)
-        updateFormattingState(from: view)
-    }
-
-    func setTextDecoration(_ decoration: MarkdownTextDecoration, enabled: Bool) {
-        guard let view = markdownFinder?.textView as? MarkdownRichTextView, let window = view.window else { return }
-        window.makeFirstResponder(view)
-        view.setTextDecoration(decoration, enabled: enabled)
-        updateFormattingState(from: view)
-    }
-
-    func setHeadingLevel(_ level: Int) {
-        guard let view = markdownFinder?.textView as? MarkdownRichTextView, let window = view.window else { return }
-        window.makeFirstResponder(view)
-        view.setHeadingLevel(level)
-        updateFormattingState(from: view)
-    }
 
     /// Whether this editor's inline Find & Replace bar is showing.
     var isFindBarPresented = false
@@ -74,6 +25,20 @@ import TextEditing
     /// Bumped every time the find field should take focus, so pressing ⌘F again
     /// while the bar is already open still moves the caret back into it.
     private(set) var findFocusRequest = 0
+
+    /// ⌘F reaches the text view as `performTextFinderAction(_:)`, which posts
+    /// `ShowFindInterfaceMessage`. The session owns this observer — not the bar —
+    /// because the bar is only mounted once it is presented, so an observer
+    /// inside it could never open it.
+    @ObservationIgnored private var showFindObserver: NotificationCenter.ObservationToken?
+
+    init() {
+        showFindObserver = NotificationCenter.default.addObserver(for: TextFinder.ShowFindInterfaceMessage.self) { [weak self] message in
+            guard let self, let client = message.client, client === self.findTextView else { return }
+            self.find()
+        }
+    }
+
     private(set) var sourceNavigation: SourceNavigation?
     @ObservationIgnored private var appliedSourceNavigationID: UUID?
 
@@ -101,9 +66,18 @@ import TextEditing
         }
     }
 
-    func csvAnalysisSnapshot(scope: CSVAnalysisSnapshot.Scope = .allRows) throws -> CSVAnalysisSnapshot {
-        guard let csvGrid else { throw CSVAnalysisError.noTable }
-        return try csvGrid.analysisSnapshot(scope: scope)
+    func csvSnapshot(scope: CSVSnapshot.Scope = .allRows) throws -> CSVSnapshot {
+        guard let csvGrid else { throw CSVSnapshotError.noTable }
+        return try csvGrid.snapshot(scope: scope)
+    }
+
+    /// The line prefix that delimits runnable cells in a script, as in RStudio,
+    /// Positron and VS Code's Python interactive window.
+    static let cellMarker = "# %%"
+
+    func canRunFile(_ model: FileBrowserModel) -> Bool {
+        let supported = ["r", "py", "sh", "zsh"].contains(model.selectedFile?.pathExtension.lowercased() ?? "")
+        return supported
     }
 
     /// The text to hand the console: the selection, or the `# %%` cell the caret
@@ -131,7 +105,7 @@ import TextEditing
         func isMarker(_ index: Int) -> Bool {
             text.substring(with: lines[index])
                 .trimmingCharacters(in: .whitespaces)
-                .hasPrefix(NotebookScript.cellMarker)
+                .hasPrefix(Self.cellMarker)
         }
 
         let caret = min(textView.selectedRange().location, text.length)

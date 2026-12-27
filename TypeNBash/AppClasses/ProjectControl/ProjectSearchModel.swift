@@ -53,6 +53,17 @@ import TextFind
     var count: Int { visibleResults.reduce(0) { $0 + $1.matches.count } }
     var canReplace: Bool { !isSearching && !isReplacing && !limited && count > 0 }
 
+    var countPerFile: Int {
+        let matchFiles = visibleResults.map { result in
+            result.url
+        }
+        return matchFiles.count
+    }
+
+    var resultString: String {
+        return "\(count) results in \(countPerFile) files"
+    }
+
     func reveal() {
         guard session.mode == .project else { return }
         showsSearch = true

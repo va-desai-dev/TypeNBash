@@ -38,14 +38,19 @@ struct GitDiffFileList: View {
     /// selecting a row is the same `select(_:)` that reloads the diff.
     let model: GitDiffModel
     @State private var highlightedFile: String?
-    @State private var selection: DiffListTab = .changes
+    let selection: DiffListTab
     /// Held here rather than in the Repositories list, which is rebuilt on
     /// every tab switch, so expansion and selection survive the trip.
     @State private var refs: GitRefsModel
 
-    init(model: GitDiffModel, files: FileBrowserModel) {
+    init(
+        model: GitDiffModel,
+        files: FileBrowserModel,
+        selection: DiffListTab
+    ) {
         self.model = model
         _refs = State(initialValue: GitRefsModel(directory: model.directory, remote: model.remote, files: files))
+        self.selection = selection
     }
 
     var body: some View {
@@ -59,21 +64,6 @@ struct GitDiffFileList: View {
         // Staging, commits, switches and merges all change what differs from HEAD.
         .onReceive(NotificationCenter.default.publisher(for: .gitRepositoryDidChange)) { _ in
             Task { await model.refresh() }
-        }
-        .paneBar(.top) {
-            VStack(spacing: 0) {
-                PaneBar {
-                    GitDiffStatsLabel(model: model)
-                    Spacer()
-                    GitDiffScopePicker(model: model)
-                }
-                PaneBar {
-                    FillingTabStrip(accessibilityLabel: "Source Control Tabs", tabs: DiffListTab.allCases,
-                                    selection: $selection, title: \.rawValue) {
-                        .title($0.rawValue)
-                    }
-                }
-            }
         }
     }
 

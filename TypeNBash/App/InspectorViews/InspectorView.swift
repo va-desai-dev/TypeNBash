@@ -6,21 +6,13 @@
 //
 
 import SwiftUI
-import BibTeXKit
-import BibTeXViewer
 
-enum WritingInspectorSubtabs: String, CaseIterable, Identifiable {
-    case citations, stats
-    var id: String { rawValue }
-}
 
 /// Sampling is active only while the inspector is mounted.
 struct WorkspaceInspector: View {
     let session: WindowSession
     @State private var monitor: SystemMonitor?
     @Binding var selection: InspectorTabs
-    @Binding var subselection: WritingInspectorSubtabs
-    @State private var showsBibPicker = false
     @State private var editingSnippet: Snippet?
     /// Sends a snippet to the console of the workspace hosting this inspector.
     let onRunSnippet: (String) -> Void
@@ -50,40 +42,6 @@ struct WorkspaceInspector: View {
                     }
                 case .snippets:
                     SnippetsTab(store: session.storedSnippets, onRun: onRunSnippet, editing: $editingSnippet)
-                case .agents:
-                    if let agent = session.agent {
-                        AgenticChatView(session: agent)
-                            .id(ObjectIdentifier(agent))
-                    } else {
-                        ContentUnavailableView(
-                            "No Project Open",
-                            systemImage: "folder",
-                            description: Text("Agents work inside a project's folder.")
-                        )
-                    }
-                case .writing:
-                    if subselection == .stats  {
-                        WritingInspector(model: session.fileBrowser)
-                    } else if let bibliography = session.bibliography {
-                        BibliographyInspector(
-                            library: bibliography,
-                            onOpenFile: { url in
-                                session.fileBrowser.select(
-                                    WorkspaceFileEntry(url: url, isDirectory: false, byteCount: nil))
-                            },
-                            onChooseFile: { showsBibPicker = true }
-                        )
-                        .id(ObjectIdentifier(bibliography))
-                        .sheet(isPresented: $showsBibPicker) {
-                            BibFilePickerSheet(library: bibliography, fileSystem: session.fileSystem)
-                        }
-                    } else {
-                        ContentUnavailableView(
-                            "No Project Open",
-                            systemImage: "books.vertical",
-                            description: Text("Each project keeps its own .bib bibliography.")
-                        )
-                    }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -92,24 +50,26 @@ struct WorkspaceInspector: View {
             self.monitor = monitor
             await session.streamTelemetry(to: monitor)
         }
-        .paneBar(.top) {
-            PaneBar {
-                FillingTabStrip(accessibilityLabel: "Inspector Tabs", tabs: InspectorTabs.allCases,
-                                selection: $selection, title: \.rawValue) { .image($0.nsImage) }
-            }
-        }
-        .paneBar(.bottom) {
-            if selection == .writing, session.fileBrowser.supportsCitations {
-                PaneBar(edge: .bottom) {
-                    WritingSubtabPicker(selection: $subselection)
+        .safeAreaBar(edge: .top) {
+            HStack(spacing: selection == .snippets ? 6 : 0) {
+                InspectorTabPicker(selection: $selection)
+                if selection == .snippets {
+                    Button {
+                        editingSnippet = Snippet(id: UUID(), name: "", code: "", isSudo: false)
+                    } label: {
+                        Label("New Snippet", systemImage: "plus")
+                            .padding(1)
+                            .labelStyle(.iconOnly)
+                    }
+                    .tint(Color(NSColor.darkGray))
+                    .help("New snippet")
+                    .buttonBorderShape(.circle)
+                    .buttonStyle(.glass)
+                    .controlSize(.large)
                 }
-            } else if selection == .snippets {
-                PaneBar(edge: .bottom) {
-                    SnippetsBarItems(store: session.storedSnippets, onRun: onRunSnippet, editing: $editingSnippet)
-                }
-            } else {
-                EmptyView()
             }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
         }
     }
 }
@@ -118,37 +78,45 @@ struct InspectorTabPicker: View {
     @Binding var selection: InspectorTabs
 
     var body: some View {
-    }
-}
-
-
-struct WritingSubtabPicker: View {
-    @Binding var selection: WritingInspectorSubtabs
-
-    var body: some View {
-        Picker("Writing", selection: $selection) {
-            ForEach(WritingInspectorSubtabs.allCases) { tab in
-                Text(tab.rawValue.capitalized)
-                    .tag(tab)
+        if #available(macOS 27.0, *) {
+            Picker("Inspector Tabs", selection: $selection) {
+                ForEach(InspectorTabs.allCases) { tab in
+                    Label(tab.title, systemImage: tab.icon)
+                        .labelStyle(.iconOnly)
+                        .help(tab.rawValue)
+                        .tag(tab)
+                }
             }
+            .pickerStyle(.tabs)
+            .labelsHidden()
+            .controlSize(.large)
+            .buttonSizing(.flexible)
+        } else {
+            Picker("Inspector Tabs", selection: $selection) {
+                ForEach(InspectorTabs.allCases) { tab in
+                    Label(tab.title, systemImage: tab.icon)
+                        .labelStyle(.iconOnly)
+                        .help(tab.rawValue)
+                        .tag(tab)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .controlSize(.large)
+            .buttonSizing(.flexible)
         }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .buttonSizing(.flexible)
-        .frame(maxWidth: .infinity)
     }
 }
+
 
 enum InspectorTabs: String, CaseIterable, Identifiable {
-    case telemtry, process, snippets, agents, writing
+    case telemtry, process, snippets
     var id: String { rawValue }
     var title: String {
         switch self {
             case .telemtry: return "Telemetry"
             case .process: return "Processes"
             case .snippets: return "Snippets"
-            case .agents: return "Agents"
-            case .writing: return "Writing"
         }
     }
     var icon: String {
@@ -156,8 +124,6 @@ enum InspectorTabs: String, CaseIterable, Identifiable {
             case .telemtry: return "gauge.with.dots.needle.33percent"
             case .process: return "list.bullet.circle"
             case .snippets: return "apple.terminal.circle"
-            case .agents: return "bubble.circle"
-            case .writing: return "pencil.circle"
         }
     }
     var nsImage: NSImage? {
@@ -165,8 +131,7 @@ enum InspectorTabs: String, CaseIterable, Identifiable {
             case .telemtry: NSImage(systemSymbolName: "gauge.with.dots.needle.33percent", accessibilityDescription: nil)
             case .process: NSImage(systemSymbolName: "list.bullet.circle", accessibilityDescription: nil)
             case .snippets: NSImage(systemSymbolName: "apple.terminal.circle", accessibilityDescription: nil)
-            case .agents: NSImage(systemSymbolName: "bubble.circle", accessibilityDescription: nil)
-            case .writing: NSImage(systemSymbolName: "pencil.circle", accessibilityDescription: nil)
         }
     }
 }
+
