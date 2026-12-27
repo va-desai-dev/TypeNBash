@@ -7,6 +7,43 @@
 
 import SwiftUI
 
+struct AgenticChatList: View {
+    let session: AgentSession
+    var onSelect: ((AgentSession) -> Void)? = nil
+
+    var body: some View {
+        List {
+            ForEach(session.conversations) { chat in
+                Button {
+                    session.selectConversation(chat)
+                    onSelect?(session)
+                } label: {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(chat.name)
+                            .font(.title3)
+                            .bold()
+                            .foregroundStyle(AppTheme.shared.foreground)
+                        Text(chat.formattedUpdatedAt)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .contextMenu {
+                        Button { session.deleteConversation(chat) } label: { Label("Delete Conversation", systemImage: "trash") }
+                    }
+                }
+                .buttonStyle(.borderless)
+            }
+        }
+        .listStyle(.sidebar)
+        .scrollContentBackground(.hidden)
+        .background(AppTheme.shared.sidePaneBackground)
+    }
+}
+
+
+
 /// The agent pane: a transcript over a composer. `AgentSession` does the work;
 /// this view forwards prompts, stop requests and the permission choice.
 struct AgenticChatView: View {
@@ -16,56 +53,6 @@ struct AgenticChatView: View {
     var body: some View {
         ChatTranscriptView(messages: session.messages, barHeight: composerHeight) { message in
             MessageRow(message: message)
-        }
-        .overlay {
-            if session.messages.isEmpty {
-                ContentUnavailableView(
-                    "Workspace Agent",
-                    systemImage: "sparkles",
-                    description: Text("Works in \(session.workingDirectory.lastPathComponent). Choose your model server in Settings → Agents.")
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-        }
-        .safeAreaBar(edge: .top) {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Text(session.providerTitle).lineLimit(1)
-                    Spacer()
-                    Button("New Chat", action: session.newConversation).disabled(session.isRunning)
-                }
-                if let error = session.persistenceError { Text(error).font(.caption).foregroundStyle(.red) }
-                if let error = session.configurationError { Text(error).font(.caption).foregroundStyle(.red) }
-                if AgentBuildCapabilities.localCommands && session.isLocal {
-                    Toggle("Offer local commands (approval required)", isOn: $session.allowsCommands)
-                        .font(.caption).disabled(session.isRunning)
-                }
-                if let approval = session.approval {
-                    Text(approval.title).font(.headline)
-                    ScrollView { Text(approval.detail).font(.system(.caption, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
-                        .frame(maxHeight: 220)
-                    HStack {
-                        Button("Decline", role: .cancel) { session.resolveApproval(false) }
-                        Button("Approve") { session.resolveApproval(true) }
-                    }
-                }
-                if !session.changes.isEmpty {
-                    DisclosureGroup("Workspace changes (\(session.changes.count))") {
-                        ScrollView {
-                            ForEach(session.changes) { change in
-                                DisclosureGroup(change.path) {
-                                    Text(change.review).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
-                                    if change.before != nil {
-                                        Button("Revert This Edit") { session.revert(change) }.disabled(session.isRunning)
-                                    }
-                                }
-                            }
-                        }.frame(maxHeight: 200)
-                    }.font(.caption)
-                }
-            }
-            .padding(.vertical, 6)
-            .padding(.horizontal, 10)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             ChatComposerView(
@@ -99,5 +86,67 @@ struct AgenticChatView: View {
         }
         .help("Permissions: \(session.permissionMode.title)")
         .disabled(session.isRunning)
+    }
+}
+
+
+struct AgentChatHeader: View {
+    @Bindable var session: AgentSession
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center) {
+                Text(session.providerTitle)
+                    .foregroundStyle(AppTheme.shared.foreground)
+                    .lineLimit(1)
+                Spacer()
+                if AgentBuildCapabilities.localCommands && session.isLocal {
+                    Toggle(isOn: $session.allowsCommands) {
+                        Label {
+                            if session.allowsCommands {
+                                Text("Local Commands Allowed")
+                            } else {
+                                Text("Approve Local Commands")
+                            }
+                        } icon: {
+                            if session.allowsCommands {
+                                Image(systemName: "lock.open.fill")
+                            } else {
+                                Image(systemName: "lock.fill")
+                            }
+                        }
+                    }
+                    .tint(session.allowsCommands ? Color.green : Color.red)
+                    .toggleStyle(.button)
+                    .buttonStyle(.glass(.regular))
+                    .controlSize(.regular)
+                    .disabled(session.isRunning)
+                }
+            }
+            if let error = session.persistenceError { Text(error).font(.caption).foregroundStyle(.red) }
+            if let error = session.configurationError { Text(error).font(.caption).foregroundStyle(.red) }
+            if let approval = session.approval {
+                Text(approval.title).font(.headline)
+                ScrollView { Text(approval.detail).font(.system(.caption, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
+                    .frame(maxHeight: 220)
+                HStack {
+                    Button("Decline", role: .cancel) { session.resolveApproval(false) }
+                    Button("Approve") { session.resolveApproval(true) }
+                }
+            }
+            if !session.changes.isEmpty {
+                DisclosureGroup("Workspace changes (\(session.changes.count))") {
+                    ScrollView {
+                        ForEach(session.changes) { change in
+                            DisclosureGroup(change.path) {
+                                Text(change.review).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                                if change.before != nil {
+                                    Button("Revert This Edit") { session.revert(change) }.disabled(session.isRunning)
+                                }
+                            }
+                        }
+                    }.frame(maxHeight: 200)
+                }.font(.caption)
+            }
+        }
     }
 }

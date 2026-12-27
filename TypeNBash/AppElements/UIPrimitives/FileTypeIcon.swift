@@ -117,13 +117,38 @@ nonisolated struct FileTypeIcon: Hashable, Sendable {
     }()
 }
 
+extension Color {
+    /// Classic bright gold (#FFD700)
+    static var gold: Color {
+        Color(red: 1.0, green: 0.843, blue: 0.0)
+    }
+
+    /// Muted metallic gold (#D3AF37) - better contrast on light backgrounds
+    static var metallicGold: Color {
+        Color(red: 0.827, green: 0.686, blue: 0.216)
+    }
+}
+
 /// Draws a `FileTypeIcon` at list-row size. `.template` is the selected row:
 /// every icon then draws flat in `symbolStyle`.
 struct FileTypeIconView<S: ShapeStyle>: View {
     let icon: FileTypeIcon
     let symbolStyle: S
+    var isRoot: Bool = false
     let renderingMode: Image.TemplateRenderingMode
     @Environment(\.colorScheme) private var colorScheme
+
+    init(
+        icon: FileTypeIcon,
+        symbolStyle: S,
+        isRoot: Bool = false,
+        renderingMode: Image.TemplateRenderingMode,
+    ) {
+        self.icon = icon
+        self.symbolStyle = symbolStyle
+        self.isRoot = isRoot
+        self.renderingMode = renderingMode
+    }
 
 
     private var iconStyle: AnyShapeStyle {
@@ -152,26 +177,29 @@ struct FileTypeIconView<S: ShapeStyle>: View {
                     .renderingMode(renderingMode)
                     .resizable()
                     .interpolation(.high)
+                    .symbolColorRenderingMode(.gradient)
                     .aspectRatio(contentMode: .fit)
                     .frame(width: 16, height: 16)
-                    .foregroundStyle(symbolStyle)
+                    .foregroundStyle(isRoot ? AnyShapeStyle(Color.metallicGold) : AnyShapeStyle(symbolStyle))
             case .symbol(let name):
                 Image(systemName: name)
                     .renderingMode(renderingMode)
+                    .symbolColorRenderingMode(.gradient)
                     .modifier(LoopingEffect(effect: icon.effect))
                     .frame(width: 16)
-                    .foregroundStyle(symbolGlyphStyle(for: name))
+                    .foregroundStyle(isRoot ? AnyShapeStyle(Color.metallicGold) : AnyShapeStyle(symbolGlyphStyle(for: name)))
             case .custom(let name):
                 // Explicit monochrome preserves the lettering and clear-behind
                 // layers in the Markdown and config symbols in every row state.
                 Image(name)
                     .renderingMode(.template)
                     .resizable()
+                    .symbolColorRenderingMode(.gradient)
                     .symbolRenderingMode(.monochrome)
                     .modifier(LoopingEffect(effect: icon.effect))
                     .aspectRatio(contentMode: .fit)
                     .frame(width: 16, height: 16)
-                    .foregroundStyle(iconStyle)
+                    .foregroundStyle(isRoot ? AnyShapeStyle(Color.metallicGold) : AnyShapeStyle(iconStyle))
         }
     }
 }

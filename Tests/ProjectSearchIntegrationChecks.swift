@@ -80,8 +80,11 @@ import TextFind
 
         let result = model.results[0]
         let host = NSHostingView(rootView: HStack(spacing: 0) {
-            ProjectSearchView(model: model, onOpen: { _, _ in }, files: session.fileBrowser).frame(width: 300)
-            WorkspacePane(model: session.fileBrowser, session: editor).frame(width: 700)
+            VStack(spacing: 0) {
+                ProjectSearchControls(model: model)
+                ProjectSearchView(model: model, onOpen: { _, _ in }, files: session.fileBrowser)
+            }.frame(width: 300)
+            WorkspacePane(model: session.fileBrowser, session: editor, showsBrowser: .constant(false)).frame(width: 700)
         }.frame(height: 650))
         let window = NSWindow(contentRect: NSRect(x: 40, y: 40, width: 1000, height: 650),
             styleMask: [.titled, .resizable], backing: .buffered, defer: false)

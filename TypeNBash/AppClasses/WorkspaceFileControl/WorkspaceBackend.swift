@@ -4,7 +4,6 @@ enum WorkspaceLocation: Equatable, Sendable {
     case local
     case ssh(SSHConnectionProfile)
 
-
 }
 
 @MainActor

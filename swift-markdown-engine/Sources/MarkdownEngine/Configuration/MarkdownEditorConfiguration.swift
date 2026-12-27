@@ -43,6 +43,9 @@ public struct MarkdownEditorConfiguration: Sendable {
     public var paragraph: ParagraphStyle
     public var overscroll: OverscrollPolicy
     public var dragSelection: DragSelectionPolicy
+    /// Use AppKit's scrolling and automatic toolbar insets instead of manual
+    /// safeAreaInsets and scroll clamping. Set when creating a scrolling editor.
+    public var usesNativeScrolling = false
     public var safeAreaInsets: SafeAreaInsets
     public var scrollers: ScrollersPolicy
     public var textInsets: TextInsets

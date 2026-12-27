@@ -239,20 +239,26 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
     }
 
     public func makeNSView(context: Context) -> NSScrollView {
-        let scrollView = ClampedScrollView()
-        scrollView.fitsContent = configuration.heightBehavior == .fitsContent
+        let scrollView: NSScrollView
+        if configuration.usesNativeScrolling && configuration.heightBehavior == .scrolls {
+            scrollView = NSScrollView()
+        } else {
+            let clamped = ClampedScrollView()
+            clamped.fitsContent = configuration.heightBehavior == .fitsContent
+            scrollView = clamped
+            scrollView.automaticallyAdjustsContentInsets = false
+            scrollView.contentInsets = NSEdgeInsets(
+                top: configuration.safeAreaInsets.top,
+                left: configuration.safeAreaInsets.leading,
+                bottom: configuration.safeAreaInsets.bottom,
+                right: configuration.safeAreaInsets.trailing
+            )
+        }
         scrollView.borderType = .noBorder
         scrollView.hasVerticalScroller = configuration.heightBehavior.wantsVerticalScroller(for: configuration.scrollers)
         scrollView.hasHorizontalScroller = configuration.scrollers.hasHorizontalScroller
         scrollView.autohidesScrollers = configuration.scrollers.autohidesScrollers
         scrollView.drawsBackground = false
-        scrollView.automaticallyAdjustsContentInsets = false
-        scrollView.contentInsets = NSEdgeInsets(
-            top: configuration.safeAreaInsets.top,
-            left: configuration.safeAreaInsets.leading,
-            bottom: configuration.safeAreaInsets.bottom,
-            right: configuration.safeAreaInsets.trailing
-        )
 
         // Let NSTextView auto-initialize its own TextKit 2 stack via init(frame:).
         let textView = NativeTextView(frame: .zero)
@@ -344,9 +350,11 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
         // upfront; otherwise TextKit 2 viewport layout causes scroll drift.
         textLayoutManager.ensureLayout(for: textLayoutManager.documentRange)
 
-        scrollView.contentView.scroll(to: NSPoint(x: 0, y: -scrollView.contentInsets.top))
-        scrollView.clampToInsets()
-        scrollView.reflectScrolledClipView(scrollView.contentView)
+        if let clamped = scrollView as? ClampedScrollView {
+            clamped.contentView.scroll(to: NSPoint(x: 0, y: -clamped.contentInsets.top))
+            clamped.clampToInsets()
+            clamped.reflectScrolledClipView(clamped.contentView)
+        }
 
         context.coordinator.textView = textView
         context.coordinator.wikiLinkMetadata = initialState.metadata
@@ -369,9 +377,23 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
         if configuration.readingWidth != nil {
             textView.centerReadingColumn(forClipWidth: scrollView.contentView.bounds.width)
         }
+        scrollView.contentView.postsFrameChangedNotifications = true
         scrollView.contentView.postsBoundsChangedNotifications = true
         var lastObservedViewportWidth = scrollView.contentView.bounds.width
-        NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: scrollView.contentView, queue: nil) { _ in
+        // Window resizes change the frame. Accessory changes may only move
+        // the clip bounds. Both can resize the canvas without reflowing text.
+        var viewportHeight = scrollView.editorViewportHeight
+        let fitViewport = { (scroll: NSScrollView, text: NativeTextView) in
+            guard scroll.automaticallyAdjustsContentInsets, viewportHeight != scroll.editorViewportHeight else { return }
+            viewportHeight = scroll.editorViewportHeight
+            text.reapplyOverscrollPolicy(for: scroll)
+            text.applyManagedFrameSize(width: text.frame.width)
+        }
+        let coordinator = context.coordinator
+        let frameObserver = NotificationCenter.default.addObserver(
+            forName: NSView.frameDidChangeNotification, object: scrollView.contentView, queue: nil
+        ) { [weak coordinator, weak textView, weak scrollView] _ in
+            guard let coordinator, let textView, let scrollView else { return }
             // Refresh code-block overlays only on real viewport width changes, not on TextKit height-only echoes during typing.
             let newWidth = scrollView.contentView.bounds.width
             if abs(newWidth - lastObservedViewportWidth) > 0.5 {
@@ -383,8 +405,12 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
                 if textView.configuration.readingWidth != nil {
                     textView.centerReadingColumn(forClipWidth: newWidth)
                 }
-                context.coordinator.didEnsureLayoutForCurrentDocument = false
-                context.coordinator.updateCodeBlockSelection(textView: textView)
+                coordinator.didEnsureLayoutForCurrentDocument = false
+                coordinator.updateCodeBlockSelection(textView: textView)
+            }
+            if scrollView.automaticallyAdjustsContentInsets {
+                fitViewport(scrollView, textView)
+                return
             }
             // Only react with overscroll recalc when the viewport itself resizes
             // (window resize). Without this guard, TextKit-induced frame changes echo
@@ -405,19 +431,24 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
                 // changes are already handled by the width-change block above.
                 return
             }
-            guard abs(container.frame.height - scrollView.contentView.bounds.height) > 1 else { return }
+            guard abs(container.frame.height - scrollView.editorViewportHeight) > 1 else { return }
             textView.recalcOverscroll(for: scrollView)
-            scrollView.clampToInsets()
+            (scrollView as? ClampedScrollView)?.clampToInsets()
         }
-        NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: scrollView.contentView, queue: nil) { _ in
+        let boundsObserver = NotificationCenter.default.addObserver(
+            forName: NSView.boundsDidChangeNotification, object: scrollView.contentView, queue: nil
+        ) { [weak coordinator, weak textView, weak scrollView] _ in
+            guard let coordinator, let textView, let scrollView else { return }
+            fitViewport(scrollView, textView)
             textView.ensureVisibleLayout()
-            if context.coordinator.isWritingToolsActive {
-                context.coordinator.fixWritingToolsChildWindowIfNeeded(textView: textView)
+            if coordinator.isWritingToolsActive {
+                coordinator.fixWritingToolsChildWindowIfNeeded(textView: textView)
             }
-            scrollView.clampToInsets()
-            context.coordinator.refreshActiveLinkCaretRect()
-            context.coordinator.updateCodeBlockSelection(textView: textView)
+            (scrollView as? ClampedScrollView)?.clampToInsets()
+            coordinator.refreshActiveLinkCaretRect()
+            coordinator.updateCodeBlockSelection(textView: textView)
         }
+        coordinator.viewportObservers = [frameObserver, boundsObserver]
         reconcileHeader(textView: textView, context: context)
         return scrollView
     }
@@ -689,7 +720,7 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
             textView.removeCorrectionUnderlines()
             // Park at top during the rebuild; the new document's own saved offset
             // (if any) is restored after its height is known (see below).
-            nsView.contentView.scroll(to: NSPoint(x: 0, y: -nsView.contentInsets.top))
+            nsView.contentView.scroll(to: NSPoint(x: 0, y: -nsView.contentView.contentInsets.top))
             nsView.reflectScrolledClipView(nsView.contentView)
             (nsView as? ClampedScrollView)?.clampToInsets()
         }
@@ -809,6 +840,8 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
     /// different screen — and that is the only moment left to record where the
     /// reader was; the coordinator's own offsets die with it.
     public static func dismantleNSView(_ nsView: NSScrollView, coordinator: Coordinator) {
+        coordinator.viewportObservers.forEach(NotificationCenter.default.removeObserver)
+        coordinator.viewportObservers.removeAll()
         // A restore still pending means the reader was never put back where they
         // were — recording the current offset would overwrite the good one with
         // the mid-load position.

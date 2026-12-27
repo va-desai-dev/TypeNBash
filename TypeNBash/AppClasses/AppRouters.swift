@@ -88,6 +88,7 @@ final class AppRouter {
         }
     }
 
+    
     var selectedSSHProfile: SSHConnectionProfile? {
         profiles.profiles.first { $0.id == selectedSSHProfileID }
     }

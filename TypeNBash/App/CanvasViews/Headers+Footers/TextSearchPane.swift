@@ -20,7 +20,7 @@ struct EditorFindBar: View {
     @State private var allResultsObserver: NotificationCenter.ObservationToken?
 
     var body: some View {
-        PaneBar(spacing: 6) {
+        PaneBar(spacing: 6, isTransparent: true) {
             VStack(spacing: 4) {
                 FindField(text: $settings.findString, placeholder: "Find", systemImage: "magnifyingglass",
                           identifier: "editor.search.query",

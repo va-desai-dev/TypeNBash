@@ -6,19 +6,11 @@
 //
 
 import Foundation
-import SwiftData
 import SwiftUI
 import Observation
 import UniformTypeIdentifiers
 
-/// A parsed CSV as a value.
-///
-/// `CSVStorage` below is a mutable class the grid edits in place, which is what
-/// the grid wants and exactly what a file preview cannot be:
-/// `FileBrowserModel.makePreview` parses off the main actor and its
-/// `FilePreview` has to be `Sendable`. So the model carries one of these and
-/// the view turns it into storage. `nonisolated` for the same reason
-/// `WorkspaceFileEntry` is — the target's default isolation is `MainActor`.
+/// Parsed off the main actor and copied by value for exports.
 nonisolated struct CSVTable: Sendable {
     var columns: [String] = []
     var rows: [[String]] = []
@@ -27,39 +19,68 @@ nonisolated struct CSVTable: Sendable {
     var isEmpty: Bool { self.columns.isEmpty }
 }
 
-/// Flat, unobserved memory footprint designed to handle millions of cells instantly
-final class CSVStorage {
-    var columns: [String] = []
-    var rows: [[String]] = []
+/// The open file owns the cells and their display order. As in WriterTex,
+/// the table observes one revision instead of tracking each cell separately.
+@MainActor @Observable
+final class CSVDataset {
+    @ObservationIgnored private(set) var table: CSVTable
+    let arrangement: CSVArrangement
+    private(set) var revision = 0
+    var columnFilter = ""
+    @ObservationIgnored var onEdit: (() -> Void)?
 
-    static let empty = CSVStorage()
+    var columns: [String] { table.columns }
+    var rows: [[String]] { table.rows }
 
-    init() { }
-
-    init(_ table: CSVTable) {
-        self.columns = table.columns
-        self.rows = table.rows
+    nonisolated init(_ table: CSVTable) {
+        self.table = table
+        arrangement = CSVArrangement(rowCount: table.rows.count)
     }
 
-    /// A snapshot of the current cells, to hand back to a model or write to disk.
-    var table: CSVTable {
-        CSVTable(columns: self.columns, rows: self.rows)
+    func value(row: Int, column: Int) -> String {
+        guard rows.indices.contains(row), rows[row].indices.contains(column) else { return "" }
+        return rows[row][column]
     }
 
-    func clear() {
-        columns.removeAll()
-        rows.removeAll()
+    func setValue(_ value: String, row: Int, column: Int) {
+        guard rows.indices.contains(row), columns.indices.contains(column),
+              self.value(row: row, column: column) != value else { return }
+        while table.rows[row].count <= column { table.rows[row].append("") }
+        table.rows[row][column] = value
+        if arrangement.affectsArrangement(column: column) { arrangement.rebuild(from: self) }
+        revision += 1
+        onEdit?()
+    }
+
+    func renameColumn(_ column: Int, to name: String) {
+        guard columns.indices.contains(column), columns[column] != name else { return }
+        table.columns[column] = name
+        revision += 1
+        onEdit?()
+    }
+
+    func apply(column: Int, direction: CSVArrangement.Direction?, filter: CSVArrangement.Filter) {
+        guard columns.indices.contains(column) else { return }
+        if let direction {
+            arrangement.sortColumn = column
+            arrangement.sortDirection = direction
+        } else if arrangement.sortColumn == column {
+            arrangement.sortColumn = nil
+        }
+        arrangement.filters[column] = filter.isActive ? filter : nil
+        arrangement.rebuild(from: self)
+        revision += 1
+    }
+
+    func snapshot(scope: CSVSnapshot.Scope) -> CSVSnapshot {
+        let sourceRows = scope == .allRows ? Array(rows.indices) : arrangement.visibleRows
+        let captured = scope == .allRows ? table : CSVTable(columns: columns, rows: sourceRows.map { rows[$0] })
+        return CSVSnapshot(table: captured, sourceRows: sourceRows)
     }
 }
 
-/// A view-only sort + filter over a `CSVStorage`, the way Numbers' column menu
-/// works: the rules reorder and hide rows for display and never touch the
-/// file's record order, so arranging a table doesn't dirty the document.
-///
-/// `visibleRows` is the indirection the grid draws through — display row *n* is
-/// `storage.rows[visibleRows[n]]`. Everything that used to index `rows` by a
-/// screen position has to go through it, or a sorted edit lands on the wrong
-/// record.
+/// Sorting and filtering change the display order without changing the file.
+@MainActor
 final class CSVArrangement {
 
     enum Direction: Hashable {
@@ -104,15 +125,16 @@ final class CSVArrangement {
         var isActive: Bool { !self.condition.needsValue || !self.value.isEmpty }
     }
 
-    /// Shared identity arrangement, for a grid with no container attached yet.
-    static let identity = CSVArrangement()
-
     var sortColumn: Int?
     var sortDirection: Direction = .ascending
     var filters: [Int: Filter] = [:]
 
     /// Display row → storage row.
-    private(set) var visibleRows: [Int] = []
+    private(set) var visibleRows: [Int]
+
+    nonisolated init(rowCount: Int) {
+        visibleRows = Array(0..<rowCount)
+    }
 
     var rowCount: Int { self.visibleRows.count }
 
@@ -134,7 +156,7 @@ final class CSVArrangement {
     /// Recomputes `visibleRows`: O(rows) filtering, O(rows log rows) sorting.
     /// Cheap enough to run on every rule change and after edits to a ruled
     /// column, which is the only thing that keeps the mapping honest.
-    func rebuild(from storage: CSVStorage) {
+    fileprivate func rebuild(from storage: CSVDataset) {
         let active = self.filters
             .filter(\.value.isActive)
             .map { (column: $0.key, filter: $0.value) }
@@ -145,7 +167,7 @@ final class CSVArrangement {
         } else {
             indices = storage.rows.indices.filter { row in
                 active.allSatisfy {
-                    $0.filter.condition.matches(Self.field(storage, row, $0.column), $0.filter.value)
+                    $0.filter.condition.matches(storage.value(row: row, column: $0.column), $0.filter.value)
                 }
             }
         }
@@ -153,25 +175,18 @@ final class CSVArrangement {
         if let column = self.sortColumn {
             let ascending = self.sortDirection == .ascending
             indices.sort { lhs, rhs in
-                let left = Self.field(storage, lhs, column)
-                let right = Self.field(storage, rhs, column)
+                let left = storage.value(row: lhs, column: column)
+                let right = storage.value(row: rhs, column: column)
                 // Blanks sink to the bottom in both directions, like a spreadsheet.
                 if left.isEmpty != right.isEmpty { return right.isEmpty }
                 let order = Self.compare(left, right)
-                // Swift's sort isn't stable; tie-break on file position so equal
-                // keys keep their original order.
+                // Keep equal values in file order in either direction.
                 if order == .orderedSame { return lhs < rhs }
                 return ascending ? order == .orderedAscending : order == .orderedDescending
             }
         }
 
         self.visibleRows = indices
-    }
-
-    /// Short rows are legal CSV, so a missing cell reads as empty.
-    private static func field(_ storage: CSVStorage, _ row: Int, _ column: Int) -> String {
-        let cells = storage.rows[row]
-        return column < cells.count ? cells[column] : ""
     }
 
     /// Numeric when both sides parse as numbers, so "10" sorts after "9" rather
@@ -260,13 +275,6 @@ struct CSVEngine {
         return CSVTable(columns: firstRow, rows: Array(parsedRows.dropFirst()))
     }
 
-    static func parse(_ text: String, into storage: CSVStorage) {
-        storage.clear()
-        let table = Self.parse(text)
-        storage.columns = table.columns
-        storage.rows = table.rows
-    }
-
     nonisolated static func generate(from table: CSVTable) -> String {
         var output = ""
         let escapedHeaders = table.columns.map { escapeField($0) }.joined(separator: ",")
@@ -277,10 +285,6 @@ struct CSVEngine {
             output.append(escapedCells + "\n")
         }
         return output
-    }
-
-    static func generate(from storage: CSVStorage) -> String {
-        Self.generate(from: storage.table)
     }
 
     nonisolated private static func escapeField(_ field: String) -> String {

@@ -18,6 +18,7 @@ struct PaneBar<Content: View, Accessory: View>: View {
     let spacing: CGFloat?
     let showsDivider: Bool
     let isTransparent: Bool
+    let alignment: HorizontalAlignment
     /// Drawn along the divider while non-nil; 0...1.
     let progress: Double?
     let content: Content
@@ -31,6 +32,7 @@ struct PaneBar<Content: View, Accessory: View>: View {
         showsDivider: Bool = true,
         progress: Double? = nil,
         isTransperent: Bool = false,
+        alignment: HorizontalAlignment = .leading,
         @ViewBuilder content: () -> Content,
         @ViewBuilder accessory: () -> Accessory
     ) {
@@ -38,26 +40,31 @@ struct PaneBar<Content: View, Accessory: View>: View {
         self.spacing = spacing
         self.showsDivider = showsDivider
         self.isTransparent = isTransperent
+        self.alignment = alignment
         self.progress = progress
         self.content = content()
         self.accessory = accessory()
     }
 
     var body: some View {
-        VStack(spacing: 0) {
+        VStack(alignment: alignment, spacing: 0) {
             if edge == .bottom && showsDivider {
-                Divider()
+                Divider().opacity(0.5)
             }
             HStack(alignment: .center, spacing: spacing) {
                 content
             }
             .padding(.horizontal, 10)
-            .frame(maxWidth: .infinity, minHeight: Self.rowHeight, alignment: .leading)
+            .frame(
+                maxWidth: .infinity,
+                minHeight: Self.rowHeight,
+                alignment: .init(horizontal: alignment, vertical: .center)
+            )
             .overlay(alignment: .bottom) {
                 progressLine
             }
             if edge == .top && showsDivider {
-                Divider()
+                Divider().opacity(0.5)
             }
             accessory
         }
@@ -85,6 +92,7 @@ extension PaneBar where Accessory == EmptyView {
         spacing: CGFloat? = 8,
         showsDivider: Bool = true,
         isTransparent: Bool = false,
+        alignment: HorizontalAlignment = .leading,
         progress: Double? = nil,
         @ViewBuilder content: () -> Content
     ) {
@@ -93,6 +101,7 @@ extension PaneBar where Accessory == EmptyView {
                   showsDivider: showsDivider,
                   progress: progress,
                   isTransperent: isTransparent,
+                  alignment: alignment,
                   content: content) { EmptyView() }
     }
 }

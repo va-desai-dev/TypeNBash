@@ -64,6 +64,8 @@ public struct OutlineItem: Hashable, Sendable, Identifiable {
     public var id: UUID = .init()
     public var title: String
     public var range: NSRange
+    /// Full declaration extent, separate from the name selected by the jump bar.
+    public var containerRange: NSRange?
     public var indent: Indent
     public var kind: Syntax.Outline.Kind?
     

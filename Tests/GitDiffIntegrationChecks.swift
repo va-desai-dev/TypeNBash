@@ -81,24 +81,72 @@ struct GitDiffIntegrationChecks {
         try git(["push"])
         result = try await service.load(directory: root, scope: .committed, selectedPath: nil)
         precondition(result.files.isEmpty)
+        let renamed = root.appendingPathComponent("renamed.txt")
+        try "first\nupdated line\nadditional line\nlast\n".write(to: renamed, atomically: true, encoding: .utf8)
+        let longer = root.appendingPathComponent("long.txt")
+        let patch = String(repeating: "wide line ", count: 30) + "\n" + String(repeating: "diff row\n", count: 199)
+        try patch.write(to: longer, atomically: true, encoding: .utf8)
+        try Data([0, 1, 2, 3]).write(to: binary)
+        let model = GitDiffModel(directory: root, selectedFile: renamed)
+        await model.refresh()
+        precondition(model.expandedPaths == ["renamed.txt"])
+        model.collapse("renamed.txt")
+        precondition(model.expandedPaths.isEmpty)
+        model.select("renamed.txt")
+        model.select("long.txt")
+        model.select("binary.dat")
+        async let text: Void = model.loadPreview(for: "long.txt")
+        async let bytes: Void = model.loadPreview(for: "binary.dat")
+        _ = await (text, bytes)
+        precondition(model.expandedPaths.count == 3)
+        precondition(model.previews["binary.dat"]?.message != nil)
+        let preview = model.previews["long.txt"]!
+        precondition(preview.rows.count == 201 && preview.rows.first?.isHeader == true)
+        precondition(preview.initialRows.last?.right?.number == 199)
+        precondition(preview.remainingRows.count == 1 && preview.remainingRows.first?.right?.number == 200)
+        for count in [199, 200] {
+            let short = GitDiffPreview(rows: Array(preview.rows.prefix(count)), message: nil)
+            precondition(short.initialRows.count == count && short.remainingRows.isEmpty)
+        }
+        model.select("renamed.txt")
+        try "first\nnew content\nadditional line\nlast\n".write(to: renamed, atomically: true, encoding: .utf8)
+        await model.refresh()
+        precondition(model.previews["renamed.txt"]!.rows.contains { $0.right?.text == "new content" })
+        precondition(model.previews["long.txt"] == nil)
+        precondition(model.expandedPaths.count == 3)
         if ProcessInfo.processInfo.environment["CENTCOM_DIFF_PREVIEW"] == "1" {
-            try "first\nupdated line\nadditional line\nlast\n".write(to: root.appendingPathComponent("renamed.txt"), atomically: true, encoding: .utf8)
             _ = NSApplication.shared
-            // The diff panes read settings, which the app registers at launch.
             AppDefaults.register()
-            // The app owns the model and loads it, as AppContentView does.
-            let model = GitDiffModel(directory: root, selectedFile: nil)
-            await model.refresh()
-            let host = NSHostingView(rootView: GitDiffView(model: model))
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 680),
+            model.collapse("long.txt")
+            let host = NSHostingView(rootView: GitDiffView(model: model).background(Color.card))
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 500),
                                   styleMask: [.titled, .resizable], backing: .buffered, defer: false)
             window.contentView = host
             window.orderFront(nil)
             try await Task.sleep(for: .seconds(2))
             host.layoutSubtreeIfNeeded()
+            func descendants(_ view: NSView) -> [NSView] {
+                [view] + view.subviews.flatMap { descendants($0) }
+            }
+            let views = descendants(host)
+            precondition(views.filter { $0 is NSScrollView }.count == 1, "Only the comparison should scroll")
+            precondition(!views.contains { $0 is EditorTextView })
+            precondition(model.previews["binary.dat"]?.message != nil)
             let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
             host.cacheDisplay(in: host.bounds, to: bitmap)
             try bitmap.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: "/tmp/centcom-diff-preview.png"))
+
+            let scroll = views.compactMap { $0 as? NSScrollView }.first!
+            model.select("long.txt")
+            try await Task.sleep(for: .milliseconds(600))
+            let height = scroll.documentView!.frame.height
+            precondition(height > scroll.bounds.height)
+            window.setContentSize(NSSize(width: 440, height: 500))
+            try await Task.sleep(for: .milliseconds(500))
+            precondition(scroll.documentView!.frame.height > height, "Long lines wrap as the pane narrows")
+            model.collapse("long.txt")
+            try await Task.sleep(for: .milliseconds(500))
+            precondition(scroll.documentView!.frame.height < height && model.expandedPaths.count == 2)
             window.orderOut(nil)
         }
         print("Diff checks passed: initial/untracked files, stacked removals before additions, per-file staged state, no-upstream fallback, unpushed commits, deletion, binary/large files, renames, and clean repository.")

@@ -35,7 +35,7 @@ enum RepoDisclosureItems: String, CaseIterable, Sendable, Hashable, Identifiable
 
 struct GitDiffFileList: View {
     /// The list shares the comparison's model rather than owning one, so
-    /// selecting a row is the same `select(_:)` that reloads the diff.
+    /// selecting a row expands the corresponding file card.
     let model: GitDiffModel
     @State private var highlightedFile: String?
     let selection: DiffListTab

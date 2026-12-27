@@ -23,9 +23,6 @@ struct WorkspacePane: View {
     @Binding var showsBrowser: Bool
     /// Created on first show and kept, so tabs survive toggling back to the editor.
     @State private var browserModel: BrowserModel?
-    /// Lives here because both the header (which toggles it) and the viewer
-    /// (which renders it) hang off this pane.
-    @State private var mdViewSelection: MDViewStyle = .fancy
     /// What the header's controls are laid out for. Opening a file blanks
     /// `preview` until the read lands, so this holds the previous document's
     /// layout through that gap and the bar changes once per file, not once
@@ -37,22 +34,16 @@ struct WorkspacePane: View {
             if showsBrowser, let browserModel {
                     BrowserView(model: browserModel)
             } else {
-                FileViewer(
-                    model: model,
-                    session: session,
-                    mdViewSelection: mdViewSelection
-                )
-                .toolbar {
-                    switch headerKind {
-                        case .markdown, .text: editorHeader
-                        case .table: csvHeaderItems
-                        case .readOnly: previewHeader
+                FileViewer(model: model, session: session)
+                    .toolbar {
+                        if headerKind == .markdown || headerKind == .text {
+                            editorHeader
+                        }
                     }
-                }
             }
         }
         .toolbar {
-            ToolbarItem(placement: .navigation) {
+            ToolbarItem(placement: .primaryAction) {
                 BrowserToggleButton(showsBrowser: $showsBrowser)
             }
         }
@@ -64,7 +55,7 @@ struct WorkspacePane: View {
         .onChange(of: session.sourceNavigation?.id) {
             if session.sourceNavigation != nil {
                 showsBrowser = false
-                mdViewSelection = .plain
+                session.mdViewSelection = .plain
             }
         }
         .onChange(of: HeaderKind(model), initial: true) { _, kind in
@@ -72,37 +63,16 @@ struct WorkspacePane: View {
         }
     }
 
-    @ViewBuilder
-    private var csvHeaderItems: some ToolbarContent {
-        ToolbarSpacer()
-        ToolbarItem {
-            TableDataMenu(session: session)
-        }
-        ToolbarSpacer()
-    }
-    @ViewBuilder
-    private var previewHeader: some ToolbarContent {
-        ToolbarItem {
-            ReadOnlyBadge()
-        }
-        ToolbarSpacer()
-    }
-
 
 
     @ViewBuilder
     private var editorHeader: some ToolbarContent {
-        ToolbarSpacer()
-            .sharedBackgroundVisibility(.hidden)
         ToolbarItemGroup {
             if headerKind == .markdown {
-                MarkdownViewPicker(selection: $mdViewSelection)
+                MarkdownViewPicker(selection: $session.mdViewSelection)
             }
-            EditorOutlineMenu(session: session)
             EditorActionsMenu(session: session)
         }
-        ToolbarSpacer()
-            .sharedBackgroundVisibility(.hidden)
     }
 }
 

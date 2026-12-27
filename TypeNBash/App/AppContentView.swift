@@ -41,6 +41,8 @@ struct ProjectWorkspaceView: View {
     @State private var showsBrowser = false
     @State private var selectedTab: SidebarTabs = .files
     @State private var sidebarPanel: SidebarPanels = .navigation
+    @State private var showingAgentChat = false
+
 
     init(session: WindowSession) {
         self.session = session
@@ -56,6 +58,19 @@ struct ProjectWorkspaceView: View {
         )
     }
 
+    /// The comparison only owns the canvas from the Source Control tab. The
+    /// Agents panel loads the same model but shows it in the console slot.
+    private var canvasDiff: GitDiffModel? {
+        sidebarPanel == .navigation && selectedTab == .git ? diffModel : nil
+    }
+
+    private var activeAgentSession: AgentSession? {
+        if sidebarPanel == .agents, showingAgentChat, let agent = session.agent {
+            return agent
+        }
+        return nil
+    }
+
     private var canvas: some View {
         CanvasView(
             windowSession: session,
@@ -66,20 +81,44 @@ struct ProjectWorkspaceView: View {
             content: {
                 ProjectSplitView(hideConsole: $hideConsole) {
                     Group {
-                        if let diffModel {
-                            GitDiffView(model: diffModel, showsFooter: false)
+                        if let canvasDiff {
+                            GitDiffView(model: canvasDiff, showsFooter: false)
+                        } else if showingAgentChat, sidebarPanel == .agents, let agent = session.agent {
+                            AgenticChatView(session: agent)
                         } else {
                             WorkspacePane(model: session.fileBrowser, session: editorSession,
                                           showsFooter: false, onRunInConsole: runInConsole, showsBrowser: $showsBrowser)
                         }
                     }
                     .frame(maxWidth: .infinity, minHeight: 120, maxHeight: .infinity)
-
+                } header: {
+                    if canvasDiff == nil && !showsBrowser {
+                        FilePathBar(model: session.fileBrowser, session: editorSession, showingContent: activeAgentSession != nil) {
+                            if let activeAgentSession {
+                                AgentChatHeader(session: activeAgentSession)
+                            }
+                        }
+                    } else if let canvasDiff {
+                        PaneBar(showsDivider: true, isTransparent: true) {
+                            HStack {
+                                GitDiffStatsLabel(model: canvasDiff)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            HStack {
+                                GitDiffScopePicker(model: canvasDiff)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .center)
+                            HStack {
+                                Spacer()
+                            }
+                            .frame(maxWidth: .infinity, alignment: .trailing)
+                        }
+                    }
                 } footer: {
                     // The split view draws the divider above this slot.
                     PaneBar(edge: .bottom, showsDivider: false) {
-                        if let diffModel {
-                            GitDiffStatusLabel(model: diffModel)
+                        if let canvasDiff {
+                            GitDiffStatusLabel(model: canvasDiff)
                             Spacer()
                             Text("Read-only · − Removed / + Added")
                         } else {
@@ -94,9 +133,16 @@ struct ProjectWorkspaceView: View {
                         }
                     }
                 } console: {
-                    TerminalPane(session: session, controller: terminalController)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    if sidebarPanel == .agents, let diffModel {
+                        DiffComparisons(model: diffModel)
+                    } else {
+                        TerminalPane(session: session, controller: terminalController)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
                 }
+                // Let the native editor surface extend under the toolbar. AppKit
+                // positions the split item's accessory below it, including in full screen.
+                .ignoresSafeArea(.container, edges: .top)
             },
             sidebar: {
                 switch sidebarPanel {
@@ -116,17 +162,31 @@ struct ProjectWorkspaceView: View {
                         )
                     case .agents:
                         if let agent = session.agent {
-                            AgenticChatView(session: agent)
-                                .id(ObjectIdentifier(agent))
-                                .overlay {
-                                    if session.agent == nil {
-                                        ContentUnavailableView(
-                                            "No Project Open",
-                                            systemImage: "folder",
-                                            description: Text("Agents work inside a project's folder.")
-                                        )
+                            AgenticChatList(session: agent) { _ in
+                                showingAgentChat = true
+                            }
+                            .id(ObjectIdentifier(agent))
+                            .safeAreaBar(edge: .top) {
+                                PaneBar(showsDivider: false, isTransparent: true) {
+                                    Button { agent.startNewChat()
+                                    } label: {
+                                        HStack {
+                                            Text("New Conversation")
+                                        }
+                                        .frame(maxWidth: .infinity, alignment: .center)
+
                                     }
+                                    .tint(.clear)
+                                    .buttonStyle(.glass(.regular))
+                                    .controlSize(.large)
                                 }
+                            }
+                        } else {
+                            ContentUnavailableView(
+                                "No Project Open",
+                                systemImage: "folder",
+                                description: Text("Agents work inside a project's folder.")
+                            )
                         }
                 }
             },
@@ -142,11 +202,22 @@ struct ProjectWorkspaceView: View {
                     FileBrowserNavigationControls(tree: session.fileBrowser.tree)
                 }
                 ToolbarItem(placement: .navigation) {
+                    Image("type.n.bash.square.fill")
+                        .font(.largeTitle)
+                        .symbolRenderingMode(.hierarchical)
+                        .foregroundStyle(AppTheme.shared.accent)
+                        .fontWeight(.black)
+                }
+                .sharedBackgroundVisibility(.hidden)
+                if canvasDiff == nil && !showsBrowser {
+                    CSVToolbarItems(model: session.fileBrowser, session: editorSession)
+                }
+                ToolbarItem(placement: .primaryAction) {
                     EditorSaveButton(model: session.fileBrowser, session: editorSession)
                 }
-                if let diffModel {
+                if let canvasDiff {
                     ToolbarItem {
-                        GitDiffRefreshButton(model: diffModel)
+                        GitDiffRefreshButton(model: canvasDiff)
                     }
                 }
             },
@@ -200,7 +271,8 @@ struct ProjectWorkspaceView: View {
         }
         // The sidebar tab is the single source of truth for what the canvas
         // shows; toolbar buttons and navigation only ever change the tab.
-        .onChange(of: selectedTab) { _, tab in showCanvas(for: tab) }
+        .onChange(of: selectedTab) { _, tab in showCanvas(for: tab, panel: sidebarPanel) }
+        .onChange(of: sidebarPanel) { _, panel in showCanvas(for: selectedTab, panel: panel) }
         // ⇧⌘F and the file browser's Find button land on the Find tab.
         .onChange(of: search.focusRequest) { selectedTab = .search }
         .onChange(of: session.terminalGeneration) {
@@ -330,25 +402,22 @@ struct ProjectWorkspaceView: View {
         terminalController.send(snippet)
     }
 
-    private func toggleDiffs() {
-        selectedTab = selectedTab == .git ? .files : .git
-    }
-
     /// Puts the canvas in step with the sidebar tab. Source Control owns the
     /// canvas; Project and Find show the editor.
-    private func showCanvas(for tab: SidebarTabs) {
+    private func showCanvas(for tab: SidebarTabs, panel: SidebarPanels) {
         showsBrowser = false
-        switch tab {
-            case .git:
-                // Nothing else loads the footer's model, whose snapshot its
-                // menu commands are enabled from.
-                Task { await gitModel.run(.refresh) }
-                if diffModel == nil {
-                    diffModel = GitDiffModel(directory: session.rootDirectory, selectedFile: session.fileBrowser.selectedFile,
-                                             remote: session.remoteGit)
-                }
-            case .files, .search:
-                diffModel = nil
+        if tab == .git || panel == .agents {
+            // The Agents panel shows the comparison in the console slot.
+            if panel == .agents { hideConsole = false }
+            // Nothing else loads the footer's model, whose snapshot its
+            // menu commands are enabled from.
+            Task { await gitModel.run(.refresh) }
+            if diffModel == nil {
+                diffModel = GitDiffModel(directory: session.rootDirectory, selectedFile: session.fileBrowser.selectedFile,
+                                         remote: session.remoteGit)
+            }
+        } else {
+            diffModel = nil
         }
     }
 
@@ -385,7 +454,7 @@ struct Sidebar<Content: View>: View {
     @State private var selection: DiffListTab = .changes
 
 
-    
+
     let openSearchResult: (ProjectSearchResult, ProjectSearchMatch) -> Void
 
     /// The footer field filters whichever list the tab shows, and each tab
@@ -398,7 +467,7 @@ struct Sidebar<Content: View>: View {
                 Binding(get: { search.pathFilter }, set: { search.pathFilter = $0 })
             case .git:
                 diffModel.map { model in Binding(get: { model.fileFilter }, set: { model.fileFilter = $0 }) }
-                    ?? .constant("")
+                ?? .constant("")
         }
     }
 
@@ -465,17 +534,11 @@ struct Sidebar<Content: View>: View {
                     .padding(.vertical, 3)
                 Divider()
             }
-        } else if let diffModel, selectedTab == .git {
-            PaneBar(isTransperent: true) {
-                GitDiffStatsLabel(model: diffModel)
-                Spacer()
-                GitDiffScopePicker(model: diffModel)
-            } accessory: {
-                PaneBar(isTransparent: true) {
-                    FillingTabStrip(accessibilityLabel: "Source Control Tabs", tabs: DiffListTab.allCases,
-                                    selection: $selection, title: \.rawValue) {
-                        .title($0.rawValue)
-                    }
+        } else if selectedTab == .git {
+            PaneBar(showsDivider: false, isTransparent: true) {
+                FillingTabStrip(accessibilityLabel: "Source Control Tabs", tabs: DiffListTab.allCases,
+                                selection: $selection, title: \.rawValue) {
+                    .title($0.rawValue)
                 }
             }
         }

@@ -21,8 +21,10 @@ edits never reach a snapshot already taken.
 - `csvText`: serialized captured data with headers, suitable for pasting or for
   saving as the input to a script run in the project console.
 
-The preview header's **Data** menu provides all-row and filtered-row CSV copy
-actions built on this API.
+Use the toolbar’s **Copy Data** menu to copy all rows or just the filtered rows.
+Column search and dragging headers change only the view. Both copy commands
+keep all columns in file order. Click a header to rename it, sort its rows or
+apply a filter. Save writes edited cells and renamed headers in file order.
 
 Statistics are not part of TypeNBash. WriterTex, free on the App Store, carries
 the point-and-click statistics suite built on the same kernel.

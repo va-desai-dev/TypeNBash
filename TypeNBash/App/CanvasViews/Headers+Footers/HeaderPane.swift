@@ -32,7 +32,7 @@ struct EditorSaveButton: View {
             ProgressView().controlSize(.small)
         }
         Button {
-            session.csvGrid?.commitEditingIfNeeded()
+            session.commitCSVEdit?()
             if model.isUntitled {
                 newFileName = ""
                 newFileExtension = "txt"
@@ -58,14 +58,6 @@ struct EditorSaveButton: View {
         } message: {
             Text("Choose a name and extension. Leaving the extension blank saves as “.txt”.")
         }
-    }
-}
-
-/// Stands in for the save button on documents that can't be edited.
-struct ReadOnlyBadge: View {
-    var body: some View {
-        Label("Read Only", systemImage: "eye")
-            .foregroundStyle(.secondary)
     }
 }
 
@@ -187,33 +179,6 @@ struct RunInConsoleButton: View {
     }
 }
 
-// MARK: - Text editing
-
-struct EditorOutlineMenu: View {
-    let session: EditorSession
-
-    var body: some View {
-        Menu {
-            let items = session.syntaxController?.outlineItems ?? []
-            if items.isEmpty {
-                Text("No symbols in this file")
-            } else {
-                ForEach(items) { item in
-                    if item.isSeparator {
-                        Divider()
-                    } else {
-                        Button(item.title) { session.select(item.range) }
-                    }
-                }
-            }
-        } label: {
-            Image(systemName: "list.bullet.indent")
-        }
-        .menuStyle(.button)
-        .help("Jump to Symbol")
-        .accessibilityLabel("Jump to Symbol")
-    }
-}
 
 struct EditorFindButton: View {
     let session: EditorSession
@@ -261,8 +226,10 @@ struct EditorActionsMenu: View {
             Image(systemName: "curlybraces")
         }
         .menuStyle(.button)
+        .menuIndicator(.hidden)
         .help("Editor Actions")
         .accessibilityLabel("Editor Actions")
+        .disabled(session.mdViewSelection == .fancy)
     }
 }
 

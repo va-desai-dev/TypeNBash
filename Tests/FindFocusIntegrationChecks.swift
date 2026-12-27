@@ -26,8 +26,15 @@ struct FindFocusIntegrationChecks {
         model.newFile()
         model.updatePreviewText(original)
         let session = EditorSession()
-        let host = NSHostingView(rootView: WorkspacePane(model: model, session: session)
-            .frame(width: 950, height: 550))
+        let host = NSHostingView(rootView: ProjectSplitView(hideConsole: .constant(true)) {
+            WorkspacePane(model: model, session: session, showsBrowser: .constant(false))
+        } header: {
+            FilePathBar(model: model, session: session)
+        } footer: {
+            EmptyView()
+        } console: {
+            EmptyView()
+        }.frame(width: 950, height: 550))
         // A separate native field also checks replace-and-find's responder
         // contract independently of SwiftUI's focus restoration.
         let replacement = NSTextField(string: "Replacement")

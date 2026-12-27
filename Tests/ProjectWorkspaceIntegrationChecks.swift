@@ -38,6 +38,28 @@ struct ProjectWorkspaceIntegrationChecks {
         window.setContentSize(NSSize(width: 1100, height: 900))
         await settle()
 
+        // Release the fixture's view references before checking shell teardown.
+        let pid = await checkDivider(host: host, window: window, session: session)
+        session.closeProject()
+        await settle()
+        check(descendants(of: host, as: NSSplitView.self).allSatisfy(\.isVertical),
+              "Leaving project mode removes the vertical console split")
+        check(descendants(of: host, as: TerminalHostNSView.self).isEmpty,
+              "Closing the project removes the console from the workspace")
+        for _ in 0..<20 {
+            if kill(pid, 0) != 0 { break }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        check(kill(pid, 0) == -1 && errno == ESRCH, "Leaving project mode terminates its old console")
+        host.rootView = AnyView(EmptyView())
+        await settle()
+        session.close()
+        window.close()
+        await checkFooterControls()
+        print("Project workspace integration checks passed")
+    }
+
+    @MainActor static func checkDivider(host: NSView, window: NSWindow, session: WindowSession) async -> pid_t {
         let terminals = descendants(of: host, as: TerminalHostNSView.self)
         check(terminals.count == 1, "Project mounts exactly one console")
         let terminal = terminals[0]
@@ -55,6 +77,13 @@ struct ProjectWorkspaceIntegrationChecks {
             check(target === split,
                   "Footer labels and empty space route pointer events to the native divider")
         }
+        guard let toggle = descendants(of: split, as: NSButton.self).first(where: {
+            $0.identifier?.rawValue == "project.console.toggle"
+        }) else { fatalError("Project footer has no console button") }
+        check(split.isSubviewCollapsed(split.arrangedSubviews[1]), "Console starts collapsed")
+        toggle.performClick(nil)
+        await settle()
+        check(abs(terminal.bounds.height - 260) < 2, "First reveal uses the initial console height")
         let minimumEditor = (split.delegate as! NSSplitViewController).splitViewItems[0].minimumThickness
         split.setPosition((minimumEditor + split.bounds.height - split.dividerThickness) / 2, ofDividerAt: 0)
         await settle()
@@ -62,19 +91,17 @@ struct ProjectWorkspaceIntegrationChecks {
         let start = split.convert(NSPoint(x: split.bounds.midX,
                                           y: split.arrangedSubviews[0].frame.maxY + split.dividerThickness / 2), to: nil)
         let end = NSPoint(x: start.x, y: start.y + 15)
-        func mouse(_ type: NSEvent.EventType, at point: NSPoint) -> NSEvent {
+        @MainActor func mouse(_ type: NSEvent.EventType, at point: NSPoint) -> NSEvent {
             NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
                                timestamp: ProcessInfo.processInfo.systemUptime,
                                windowNumber: window.windowNumber, context: nil,
                                eventNumber: 0, clickCount: 1, pressure: 1)!
         }
-        let drag = mouse(.leftMouseDragged, at: end)
-        let release = mouse(.leftMouseUp, at: end)
         let dragTimer = Timer(timeInterval: 0.05, repeats: false) { _ in
-            NSApp.postEvent(drag, atStart: true)
+            MainActor.assumeIsolated { NSApp.postEvent(mouse(.leftMouseDragged, at: end), atStart: true) }
         }
         let releaseTimer = Timer(timeInterval: 0.15, repeats: false) { _ in
-            NSApp.postEvent(release, atStart: true)
+            MainActor.assumeIsolated { NSApp.postEvent(mouse(.leftMouseUp, at: end), atStart: true) }
         }
         RunLoop.main.add(dragTimer, forMode: .eventTracking)
         RunLoop.main.add(releaseTimer, forMode: .eventTracking)
@@ -87,13 +114,10 @@ struct ProjectWorkspaceIntegrationChecks {
         let consoleHeight = terminal.bounds.height
         check(consoleHeight > 0, "Console remains visible after divider movement")
 
-        guard let toggle = descendants(of: split, as: NSButton.self).first(where: {
-            $0.identifier?.rawValue == "project.console.toggle"
-        }) else { fatalError("Project footer has no console button") }
         let buttonPoint = NSPoint(x: toggle.frame.midX, y: toggle.frame.midY)
         check(split.hitTest(split.superview!.convert(buttonPoint, from: split)) === toggle,
               "Console button receives clicks instead of starting a divider drag")
-        for _ in 0..<3 {
+        for height in [900, 700, 900] {
             toggle.performClick(nil)
             await settle()
             check(split.isSubviewCollapsed(split.arrangedSubviews[1]), "Button collapses the native console item")
@@ -102,6 +126,8 @@ struct ProjectWorkspaceIntegrationChecks {
             check(terminal.terminal.process.running && terminal.terminal.process.shellPid == pid,
                   "Hiding the console preserves its running shell")
             check(toggle.toolTip == "Show Console", "Hidden console offers a Show Console action")
+            window.setContentSize(NSSize(width: 1100, height: height))
+            await settle()
             toggle.performClick(nil)
             await settle()
             check(!split.isSubviewCollapsed(split.arrangedSubviews[1]), "Button reveals the native console item")
@@ -109,6 +135,15 @@ struct ProjectWorkspaceIntegrationChecks {
             check(descendants(of: host, as: TerminalHostNSView.self).first === terminal,
                   "Showing console reuses the same terminal view")
         }
+
+        split.setPosition(split.bounds.height, ofDividerAt: 0)
+        await settle()
+        check(split.isSubviewCollapsed(split.arrangedSubviews[1]) && toggle.toolTip == "Show Console",
+              "Dragging the console closed updates the native toggle")
+        split.setPosition(split.bounds.height - split.dividerThickness - consoleHeight, ofDividerAt: 0)
+        await settle()
+        check(!split.isSubviewCollapsed(split.arrangedSubviews[1]) && toggle.toolTip == "Hide Console",
+              "Dragging the console open updates the native toggle")
 
         session.fileBrowser.newFile()
         session.fileBrowser.updatePreviewText("draft survives console activity")
@@ -121,8 +156,8 @@ struct ProjectWorkspaceIntegrationChecks {
         for size in [NSSize(width: 900, height: 600), NSSize(width: 1200, height: 900)] {
             window.setContentSize(size)
             await settle()
-            check(terminal.bounds.height >= 0 && terminal.bounds.width > 0,
-                  "Window resizing keeps valid console geometry")
+            check(abs(terminal.bounds.height - consoleHeight) < 2 && terminal.bounds.width > 0,
+                  "Window resizing preserves the chosen console height")
             check(terminal.terminal.process.shellPid == pid, "Window resizing does not restart the shell")
         }
 
@@ -138,20 +173,7 @@ struct ProjectWorkspaceIntegrationChecks {
         check(session.fileBrowser.tree.directory == browsedBefore
               && session.fileBrowser.selectedFile == selectedBefore,
               "Recording it does not move the project browser or drop its selection")
-
-        session.closeProject()
-        await settle()
-        check(descendants(of: host, as: NSSplitView.self).allSatisfy(\.isVertical),
-              "Leaving project mode removes the vertical console split")
-        check(descendants(of: host, as: TerminalHostNSView.self).count == 1,
-              "Home owns one terminal after project teardown")
-        check(!terminal.terminal.process.running, "Leaving project mode terminates its old console")
-        host.rootView = AnyView(EmptyView())
-        await settle()
-        session.close()
-        window.close()
-        await checkFooterControls()
-        print("Project workspace integration checks passed")
+        return pid
     }
 
     /// A footer that holds a control, not just labels.
@@ -168,8 +190,8 @@ struct ProjectWorkspaceIntegrationChecks {
                 Spacer()
             }.padding(.horizontal, 10).padding(.vertical, 6)
         )
-        let controller = ProjectSplitView<AnyView, AnyView, AnyView>.Controller(
-            editor: AnyView(Color.blue), footer: footer, console: AnyView(Color.green))
+        let controller = ProjectSplitView<AnyView, EmptyView, AnyView, AnyView>.Controller(
+            editor: AnyView(Color.blue), header: EmptyView(), footer: footer, console: AnyView(Color.green))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 800),
                               styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false

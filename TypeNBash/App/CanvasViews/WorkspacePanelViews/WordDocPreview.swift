@@ -33,25 +33,55 @@ nonisolated final class WordPreviewDocument: Sendable {
 /// Embed the system's read-only document preview without an office runtime.
 struct WordPreviewView: NSViewRepresentable {
     let document: WordPreviewDocument
+    let topInset: CGFloat
 
     func makeCoordinator() -> Coordinator { Coordinator(document: document) }
 
-    func makeNSView(context: Context) -> QLPreviewView {
-        let view = QLPreviewView(frame: .zero, style: .normal)!
+    func makeNSView(context: Context) -> Preview {
+        let view = Preview(frame: .zero, style: .normal)!
         view.shouldCloseWithWindow = false
         view.previewItem = document.url as NSURL
         return view
     }
 
-    func updateNSView(_ view: QLPreviewView, context: Context) {
+    func updateNSView(_ view: Preview, context: Context) {
+        if view.topInset != topInset {
+            view.topInset = topInset
+            view.needsLayout = true
+        }
         guard context.coordinator.document?.url != document.url else { return }
         view.previewItem = document.url as NSURL
         context.coordinator.document = document
     }
 
-    static func dismantleNSView(_ view: QLPreviewView, coordinator: Coordinator) {
+    static func dismantleNSView(_ view: Preview, coordinator: Coordinator) {
         view.close()
         coordinator.document = nil
+    }
+
+    final class Preview: QLPreviewView {
+        var topInset: CGFloat = 0
+        private var attachment: Task<Void, Never>?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            attachment?.cancel()
+            guard window != nil else { return }
+            // Quick Look can install its page after the last layout pass, with
+            // no readiness callback. Stop once attached or if another renderer is used.
+            attachment = Task { [weak self] in
+                for _ in 0..<100 {
+                    guard let self, !Task.isCancelled else { return }
+                    if self.applyWebContentInset(top: self.topInset) { return }
+                    try? await Task.sleep(for: .milliseconds(50))
+                }
+            }
+        }
+
+        override func layout() {
+            super.layout()
+            applyWebContentInset(top: topInset)
+        }
     }
 
     final class Coordinator {

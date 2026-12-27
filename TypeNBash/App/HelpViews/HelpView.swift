@@ -17,6 +17,7 @@ struct HelpView: View {
         WebView(page)
             .webViewBackForwardNavigationGestures(.enabled)
             .webViewMagnificationGestures(.enabled)
+            .ignoresSafeArea(.container, edges: .top)
     }
 }
 

@@ -1,7 +1,5 @@
 # Source organization
-
 `TypeNBash` contains app sources and bundled resources. Development notes and test harnesses live outside that directory. Xcode **synchronizes** the source folder, so moving Swift files inside it does not require individual project references.
-
 | Folder | Responsibility |
 | --- | --- |
 | `App` | App entry point, window composition, toolbar and presentation state |
@@ -17,49 +15,27 @@
 | `Agents` | Native BYOK provider adapters, tool runner, workspace tools, approvals, conversations, and chat presentation |
 | `Resources`, `Assets.xcassets` | Bundled syntax definitions and visual assets |
 | Keep operational work in the existing models and services. Views own presentation state and forward actions to those objects. Editor text-system extensions remain together under `Editor`, separate from workspace and Git operations. |  |
-
 ## Package layout
-
 Open `TypeNBash.xcworkspace` or `TypeNBash.xcodeproj` and select the `TypeNBash` scheme. Both link the local `TypeNBashPackages` product once. Its manifest resolves the local `swift-markdown-engine` directory beside `TypeNBashPackages` at the repository root.
-
 `TypeNBashPackages/Sources` contains the selected CotEditor modules and WFColorCode sources. Their upstream revisions are in [THIRDPARTYNOTICES.md](THIRDPARTYNOTICES.md). The app builds independently of the upstream CotEditor checkout and its build plugins. The app bundle carries `Syntaxes` and `SyntaxMap.json`. The SyntaxParsers resource bundle carries the Tree-sitter queries.
-
 When updating grammars, check their revisions against the queries and run the [native editor checks](Tests/TESTS.md#native-editor-integration-checks). Keep the project, workspace and standalone package lockfiles in sync.
-
 ## Startup routing
-
 The app has two native scenes: a fixed-size Welcome `Window` with a system background and hidden title bar, and a resizable workspace `WindowGroup` with its own default size and canvas styling. File → Welcome to TypeNBash (Command-N) reopens the startup window without changing existing workspaces. `EntryView` owns a fresh `AppRouter` each time Welcome opens. Home prepares a local workspace; New Project replaces the dashboard with an inline project form at the same welcome-window size. Its saved-project section is omitted because the dashboard already provides that list. Cancel returns to the dashboard. Selecting SSH replaces the project list with saved connection profiles. New Connection opens the shared SSH form inline in Welcome; selecting a saved connection prefills that form. Cancel returns to the SSH list, and successful connection transfers the session to a workspace window. The workspace toolbar retains the modal SSH form. Open Project uses the selected saved project, or presents the picker when nothing is selected. Cancellation and failed opens retain Welcome. On success, `WorkspaceWindows` retains the prepared router by UUID, the app opens a separate workspace window, and Welcome closes without disconnecting the transferred session. Closing a workspace releases only its session. These transient window IDs are not restored across app launches; launch starts at Welcome. `ContentView` routes project sessions to `ProjectWorkspaceView`, keyed by project identity, and unscoped Home/SSH sessions to `FreeWorkspaceView`. Each owns its terminal controller and feature presentation state. Project mode always mounts a native vertical split with editor/comparison above and console below. Changing files or opening Git changes does not replace the console. `CanvasView` shares
-
 ```
 only window chrome, sidebar, and telemetry; editor UI state lives in
 ```
 
 `WorkspaceEditorPane`. Leaving a project releases its UI state. The project's `WindowSession` owns its backend, root, and file browser. Console PWD reports are recorded as `consoleDirectory` but never navigate the project browser, and a local console restart replaces only the terminal generation, preserving the editor's draft. Home/SSH browsing continues to follow shell directories. This is workspace state isolation, not an OS security sandbox for executed commands. Terminal/editor selection is independent of startup routing. Project validation, credentials, and persistence remain in `ProjectPickerModel` and the existing SSH flow. See `Tests/TESTS.md` for the build and integration harnesses.
-
 ## Console cells
-
 `EditorSession` resolves the `# %%` cell around the caret so the editor can send it, or the selection, to the project console. That hand-off is one way: nothing reads the console's output back. Statistics live in WriterTex, which shares the original kernel; TypeNBash keeps only the CSV grid. See `CSV_ANALYSIS.md`.
-
+## Editor viewport
+`ProjectSplitView` hosts `FilePathBar` and its Find controls in the editor split item’s native top accessory. The split and source editor extend under the window toolbar. AppKit adjusts the scroll and clip insets as the toolbar and accessory change height.
+`FilePathBar` pins one declaration when the first visible line is inside a type whose name has scrolled out of view. Tree-sitter supplies the enclosing range separately from the symbol name used for navigation. The pinned row shares the editor's syntax colors and ruler metrics. It collapses outside a type.
+The scroll view’s document is `CodeCanvasView`. It sets the text container’s wrapping width from the available viewport and follows TextKit’s document growth. CotEditor’s `EditorTextView` handles text input, selection and rendering. The editor disables pinch gestures. The text size commands adjust native scroll view magnification in steps and the line ruler follows it.
+## Git comparison
+One SwiftUI scroll view hosts the file disclosures. Each open card displays selectable patch rows with old and new line numbers, change markers and wrapping. The first 200 rows include hunk headers and context. Expanding a longer patch reveals the remaining rows in the same scroll view. `GitDiffModel` keeps previews by repository-relative path and invalidates them on refresh or scope change.
 ## Project footer divider
-
-`ProjectSplitView` accepts editor, footer and console content. Its native split
-subclass reserves the footer's height as divider thickness, draws the separator
-edges, and positions a non-arranged hosting view inside that gap. The split
-controller makes the status area the effective drag area. Passive status
-content passes pointer events to AppKit while retaining accessibility labels.
-The footer and the console button sit in that gap as non-arranged subviews, and
-`NSSplitView` hit-tests only its arranged panes, so both are offered a point
-before the divider claims it. The hosting view declines anything that is not one
-of its own AppKit-backed controls, which keeps a status label passive while
-letting a footer text field or button work. The native footer button toggles the
-console split item's `isCollapsed` state. The console remains mounted, its shell keeps running,
-and AppKit restores its previous height when shown. The divider remains visible
-while collapsed, so the Show Console action stays reachable. SwiftUI's binding
-can request visibility changes, including revealing the console for Open in Terminal.
-Editor and Git comparison footers supply their own contents; project mode omits
-their in-pane footer to avoid duplication. Home/SSH keep the ordinary editor
-footer. Divider movement stays in AppKit and does not write SwiftUI geometry state.
-
+`ProjectSplitView` accepts editor, header, footer and console content. Its native split subclass reserves the footer's height as divider thickness, draws the separator edges, and positions a non-arranged hosting view inside that gap. The split controller makes the status area the effective drag area. Passive status content passes pointer events to AppKit while retaining accessibility labels. The footer and the console button sit in that gap as non-arranged subviews, and `NSSplitView` hit-tests only its arranged panes, so both are offered a point before the divider claims it. The hosting view declines anything that is not one of its own AppKit-backed controls, which keeps a status label passive while letting a footer text field or button work. The native footer button toggles the console split item's `isCollapsed` state. Divider drags update the button and binding through the same state. The console starts at 260 points and has a higher holding priority than the editor, so the editor absorbs window resizes. The console stays mounted while hidden and AppKit restores its height when shown. The divider remains visible while collapsed, so the Show Console action stays reachable. SwiftUI's binding can request visibility changes, including revealing the console for Open in Terminal. Editor and Git comparison footers supply their own contents; project mode omits their in-pane footer to avoid duplication. Home/SSH keep the ordinary editor footer. Divider movement stays in AppKit and does not write SwiftUI geometry state.
 ## Portable project definitions
 
 `ProjectManifest` defines the versioned `.typenbash.json` file and its validation.
@@ -124,9 +100,7 @@ Debug/Release are DMG configurations with `DIRECT_DISTRIBUTION`. The
 `TypeNBash-AppStore` scheme uses AppStoreDebug/AppStoreRelease, `APP_STORE`, its own
 bundle identifier, sandbox entitlements and user-selected folder bookmarks.
 `AgentLocalCommand` is compiled only with `DIRECT_DISTRIBUTION && !APP_STORE`.
-Commands require individual approval, capture bounded stdout/stderr, and use their
-own process group with a 120-second maximum. The working directory is not a security
-boundary for commands. The agent never writes commands into the interactive terminal.
+Commands require individual approval, capture bounded stdout/stderr, and use their own process group with a 120-second maximum. The working directory is not a security boundary for commands. The agent never writes commands into the interactive terminal.
 
 The App Store variant does not instantiate the terminal pane; its terminal launch
 call is also compiled out. Its project picker uses NSOpenPanel and holds a security

@@ -126,7 +126,7 @@ final class NativeTextViewContainer: NSView {
         if textView.frame.origin != .zero { textView.setFrameOrigin(.zero) }
         if textView.configuration.readingWidth == nil { columnOriginX = 0 }
         applyBoundsOrigin()
-        let viewportH = enclosingScrollView?.contentView.bounds.height ?? 0
+        let viewportH = enclosingScrollView?.editorViewportHeight ?? 0
         let stacked = headerHeight + textView.frame.height
         let totalH = (textView.configuration.heightBehavior == .fitsContent) ? stacked
                                                                               : max(stacked, viewportH)
@@ -149,6 +149,13 @@ final class NativeTextViewContainer: NSView {
 }
 
 extension NSScrollView {
+    var editorViewportHeight: CGFloat {
+        let insets = contentView.contentInsets
+        return automaticallyAdjustsContentInsets
+            ? max(0, contentView.bounds.height - insets.top - insets.bottom)
+            : contentView.bounds.height
+    }
+
     /// Editor text view inside the container document view.
     var nativeTextView: NativeTextView? {
         (documentView as? NativeTextViewContainer)?.textView

@@ -57,21 +57,11 @@ final class FileBrowserModel {
         hasUnsavedChanges = newText != savedPreviewText
     }
 
-    /// Takes a snapshot back from the spreadsheet grid, which edits its own
-    /// `CSVStorage` in place. Without this the cells would change on screen and
-    /// ⌘S would have nothing to write.
-    func updatePreviewTable(_ newTable: CSVTable) {
-        if case .table = preview {
-            preview = .table(newTable)
-            hasUnsavedChanges = true
-        }
-    }
-
     /// What ⌘S writes: the editor's text, or the grid re-serialized to CSV.
     private var editedContents: String? {
         switch preview {
             case .text(let contents), .markdown(let contents): contents
-            case .table(let table): CSVEngine.generate(from: table)
+            case .table(let dataset): CSVEngine.generate(from: dataset.table)
             default: nil
         }
     }
@@ -135,7 +125,7 @@ final class FileBrowserModel {
     enum FilePreview: Sendable {
         case none
         case text(String)
-        case table(CSVTable)
+        case table(CSVDataset)
         case image(Data)
         case document(Data)
         case word(WordPreviewDocument)
@@ -457,7 +447,7 @@ final class FileBrowserModel {
             || ext == "docx"
         let limit = isBinaryPreview ? Self.binaryPreviewByteLimit : Self.previewByteLimit
 
-        Task {
+        Task { [self] in
             do {
                 // The workspace filesystem is the "connection": local memory-maps a
                 // prefix, SSH streams a prefix over the wire — either way we get up to
@@ -471,7 +461,12 @@ final class FileBrowserModel {
                 preview = parsed
                 switch parsed {
                 case .text(let contents), .markdown(let contents): savedPreviewText = contents
-                case .table: savedPreviewText = String(data: data, encoding: .utf8) ?? ""
+                case .table(let dataset):
+                    savedPreviewText = String(data: data, encoding: .utf8) ?? ""
+                    dataset.onEdit = { [weak self] in
+                        guard let self, self.previewGeneration == generation else { return }
+                        self.hasUnsavedChanges = true
+                    }
                 default: savedPreviewText = ""
                 }
                 // Only text previews can be safely saved after truncation; binary
@@ -573,7 +568,7 @@ final class FileBrowserModel {
         // truncation notice below, which as a CSV line would read as a row.
         if tableExtensions.contains(fileExtension) {
             let table = CSVEngine.parse(text)
-            if !table.isEmpty { return .table(table) }
+            if !table.isEmpty { return .table(CSVDataset(table)) }
         }
         if markdownExtension.contains(fileExtension) { return .markdown(text) }
 

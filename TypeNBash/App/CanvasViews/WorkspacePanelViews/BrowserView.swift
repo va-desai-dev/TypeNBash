@@ -14,8 +14,6 @@ struct BrowserView: View {
     @State private var addressSelection: TextSelection?
     /// Spans the header and the page, so it lives here rather than in either.
     @FocusState private var focus: BrowserFocusTarget?
-    /// Items the host adds to the end of the header, such as a way back to
-    /// whatever the browser replaced. Stays enabled with no tabs open.
     @State private var theme = AppTheme.shared
 
     private var activeTab: BrowserTab? { model.activeTab }
@@ -26,7 +24,7 @@ struct BrowserView: View {
 
     var body: some View {
         content
-        .paneBar(.top) { header }
+        .safeAreaBar(edge: .top, spacing: 0) { header }
         .background(theme.windowBackground)
         .onChange(of: model.activeTabID) {
             addressSelection = nil
@@ -50,7 +48,7 @@ struct BrowserView: View {
     }
 
     private var header: some View {
-        PaneBar(progress: loadingProgress) {
+        PaneBar(progress: loadingProgress, isTransperent: true) {
             Group {
                 BrowserHistoryMenu(direction: .back, page: activeTab?.page, onSelect: navigate(to:))
                 BrowserHistoryMenu(direction: .forward, page: activeTab?.page, onSelect: navigate(to:))
@@ -71,7 +69,7 @@ struct BrowserView: View {
             }
             .disabled(activeTab == nil)
         } accessory: {
-            PaneBar {
+            PaneBar(isTransparent: true) {
                 BrowserTabStrip(model: model, onNewTab: addNewTab)
             }
         }
@@ -82,16 +80,19 @@ struct BrowserView: View {
     @ViewBuilder
     private var content: some View {
         if let tab = activeTab {
-            WebView(tab.page)
-                .webViewBackForwardNavigationGestures(.enabled)
-                .webViewMagnificationGestures(.enabled)
-                .webViewLinkPreviews(.enabled)
-                .webViewElementFullscreenBehavior(.enabled)
-                // A WebPage can only be bound to one WebView at a time; tie identity to the tab.
+            GeometryReader { geometry in
+                BrowserPage(topInset: geometry.safeAreaInsets.top) {
+                    WebView(tab.page)
+                        .webViewBackForwardNavigationGestures(.enabled)
+                        .webViewMagnificationGestures(.enabled)
+                        .webViewLinkPreviews(.enabled)
+                        .webViewElementFullscreenBehavior(.enabled)
+                        .focused($focus, equals: .page)
+                }
+                .ignoresSafeArea(.container, edges: .top)
                 .id(tab.id)
-                .focused($focus, equals: .page)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(AppTheme.shared.card.ignoresSafeArea(edges: .top))
+            }
+            .background(AppTheme.shared.card.ignoresSafeArea(edges: .top))
         } else {
             ScrollView {
                 ContentUnavailableView {
@@ -148,3 +149,53 @@ struct BrowserView: View {
     }
 }
 
+/// WebKit accounts for the window toolbar automatically, but the address and
+/// tab bars also obscure the page. Keep WebPage in charge of scrolling.
+private struct BrowserPage<Content: View>: NSViewRepresentable {
+    let topInset: CGFloat
+    @ViewBuilder let content: Content
+
+    func makeNSView(context: Context) -> Host {
+        let host = Host(rootView: content)
+        host.safeAreaRegions = []
+        host.sizingOptions = []
+        return host
+    }
+
+    func updateNSView(_ host: Host, context: Context) {
+        host.rootView = content
+        host.topInset = topInset
+        host.needsLayout = true
+    }
+
+    final class Host: NSHostingView<Content> {
+        var topInset: CGFloat = 0
+
+        override func layout() {
+            super.layout()
+            applyWebContentInset(top: topInset)
+        }
+    }
+}
+
+extension NSView {
+    /// WebKit reserves the title bar automatically. Include any pane controls
+    /// covering the page, including when Quick Look hosts the web view.
+    @discardableResult
+    func applyWebContentInset(top: CGFloat) -> Bool {
+        func webView(in view: NSView) -> WKWebView? {
+            if let webView = view as? WKWebView { return webView }
+            for child in view.subviews {
+                if let webView = webView(in: child) { return webView }
+            }
+            return nil
+        }
+
+        guard let webView = webView(in: self), webView.bounds.height > 0 else { return false }
+        let inset = min(webView.bounds.height, max(0, top))
+        if webView.obscuredContentInsets.top != inset {
+            webView.obscuredContentInsets.top = inset
+        }
+        return true
+    }
+}

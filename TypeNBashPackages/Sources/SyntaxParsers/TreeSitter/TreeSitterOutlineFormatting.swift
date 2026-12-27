@@ -96,7 +96,11 @@ extension TreeSitterOutlineFormatting {
             !displayTitle.isEmpty
         else { return nil }
         
-        return OutlineItem(title: displayTitle, range: range, kind: capture.kind, indent: .level(capture.depth))
+        var item = OutlineItem(title: displayTitle, range: range, kind: capture.kind, indent: .level(capture.depth))
+        if capture.kind == .container {
+            item.containerRange = match.outlineNode?.parent?.range
+        }
+        return item
     }
     
     

@@ -14,6 +14,7 @@ import ColorCode
 import LineEnding
 import Invisible
 import SyntaxFormat
+import SyntaxParsers
 import SwiftUI
 
 /// The source editor behind the file preview pane.
@@ -23,7 +24,6 @@ struct CodeEditorTextView: NSViewRepresentable {
     var fileURL: URL?
     var options: EditorOptions
     var session: EditorSession
-    var model: FileBrowserModel
     var savedText: String? = nil
     var comparesWithGit = true
     var sourceNavigationID: UUID? = nil
@@ -72,17 +72,15 @@ struct CodeEditorTextView: NSViewRepresentable {
         textView.isAutomaticDataDetectionEnabled = false
         textView.isAutomaticLinkDetectionEnabled = false
 
-        let scrollView = PathBarScrollView()
+        let scrollView = NSScrollView()
         scrollView.hasVerticalScroller = true
         scrollView.hasVerticalRuler = true
         scrollView.rulersVisible = true
         scrollView.borderType = .noBorder
-        // `PathBarScrollView` owns the top inset (toolbar + bar) and applies it
-        // in the same pass that places the bar; AppKit's automatic insets
-        // would update on their own schedule and briefly disagree with it.
-        scrollView.automaticallyAdjustsContentInsets = false
-        scrollView.contentView.automaticallyAdjustsContentInsets = false
-        scrollView.documentView = textView
+        // Keep magnification available to the discrete Editor Actions commands only.
+        scrollView.allowsMagnification = false
+        let canvas = CodeCanvasView(textView: textView)
+        scrollView.documentView = canvas
         let ruler = LineNumberView(
             textView: textView,
             scrollView: scrollView,
@@ -90,38 +88,6 @@ struct CodeEditorTextView: NSViewRepresentable {
         )
         ruler.diffColors = AppTheme.shared.diffColors
         scrollView.verticalRulerView = ruler
-        scrollView.autoresizingMask = [.width, .height]
-        scrollView.backgroundColor = NSColor(AppTheme.shared.card)
-
-
-        // The bar reports its own height from SwiftUI. `.fixedSize` measures
-        // the content at its ideal height rather than whatever frame the host
-        // currently has, so a squeezed frame can never feed back into the
-        // measurement. This fires on every change — find bar shown, Replace
-        // row toggled, results — and on the first render of a fresh editor,
-        // which `.id(model.selectedFile)` builds on every file switch.
-        let pathBarHost = NSHostingView(
-            rootView: FilePathBar(model: model, session: session)
-                .fixedSize(horizontal: false, vertical: true)
-                .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { [weak scrollView] height in
-                    scrollView?.barContentHeight = height
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .background(AppTheme.shared.card)
-        )
-        pathBarHost.wantsLayer = true
-        pathBarHost.layer?.backgroundColor = NSColor(AppTheme.shared.card).cgColor
-
-        // Minimum height until SwiftUI has measured the bar.
-        let pathBarHeight: CGFloat = 28
-        pathBarHost.sizingOptions = []
-        pathBarHost.safeAreaRegions = []
-
-
-        scrollView.pathBarHeight = pathBarHeight
-        scrollView.pathBarHost = pathBarHost
-        scrollView.addSubview(pathBarHost)
-        scrollView.contentInsets.top = pathBarHeight
 
         if let layoutManager = textView.layoutManager as? LayoutManager {
             ruler.foldableRanges = FoldScanner.scanBraces(in: textView.string)
@@ -143,12 +109,8 @@ struct CodeEditorTextView: NSViewRepresentable {
             }
         }
 
-
-        // Set the theme only after the text view is inside the scroll view:
-        // `applyTheme()` asserts on `enclosingScrollView`.
         textView.theme = theme
-
-        options.apply(to: textView)
+        options.apply(to: canvas)
         context.coordinator.textView = textView
         session.markdownFinder?.detach()
         session.textView = textView
@@ -161,11 +123,16 @@ struct CodeEditorTextView: NSViewRepresentable {
         return scrollView
     }
 
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions(by: CGSize(width: 480, height: 320))
+    }
+
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
-        guard let textView = scrollView.documentView as? EditorTextView else { return }
+        guard let canvas = scrollView.documentView as? CodeCanvasView else { return }
+        let textView = canvas.textView
 
         context.coordinator.text = $text
-        options.apply(to: textView)
+        options.apply(to: canvas)
 
         // Push external text changes in without disrupting local editing.
         if textView.string != text {
@@ -222,9 +189,6 @@ struct CodeEditorTextView: NSViewRepresentable {
         var text: Binding<String>
         private let session: EditorSession
         weak var textView: EditorTextView?
-        var pathBarTopConstraint: NSLayoutConstraint?
-        var pathBarHost: NSHostingView<FilePathBar>?
-
 
         private(set) var syntaxController: SyntaxController?
         private var syntaxName: String?
@@ -286,6 +250,23 @@ struct CodeEditorTextView: NSViewRepresentable {
                 guard let self, self.ownsSession else { return }
                 self.session.position = status
             }
+            updateCaretAnchor(at: location)
+        }
+
+        // MARK: Caret anchor
+
+        private var publishedCaretAnchor: Int?
+
+        /// Publishes the start of the symbol the caret sits in, only when the
+        /// caret crosses into a different symbol.
+        private func updateCaretAnchor(at location: Int) {
+            let anchor = syntaxController?.outlineItems?.item(at: location)?.range.location ?? 0
+            guard anchor != publishedCaretAnchor else { return }
+            publishedCaretAnchor = anchor
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.ownsSession else { return }
+                self.session.caretAnchorLocation = anchor
+            }
         }
 
         func textDidChange(_ notification: Notification) {
@@ -296,6 +277,7 @@ struct CodeEditorTextView: NSViewRepresentable {
             refreshFolding(in: textView)
             updateSelection()
         }
+
 
         private func refreshFolding(in textView: NSTextView) {
             guard
@@ -335,7 +317,10 @@ struct CodeEditorTextView: NSViewRepresentable {
             guard let textStorage else { return }
 
             let desiredName = fileURL.flatMap(SyntaxDefinition.syntaxName(for:))
-            guard desiredName != self.syntaxName else { return }
+            guard desiredName != self.syntaxName else {
+                if session.syntaxController !== syntaxController { publishSyntaxController() }
+                return
+            }
 
             self.syntaxController?.cancel()
             self.syntaxName = desiredName
@@ -371,6 +356,7 @@ struct CodeEditorTextView: NSViewRepresentable {
                 session.textView = nil
                 session.syntaxController = nil
                 session.position = "Ln 1, Col 1"
+                session.caretAnchorLocation = 0
             }
         }
 
@@ -423,113 +409,6 @@ enum FoldScanner {
         return result
     }
 }
-
-final class PathBarScrollView: NSScrollView {
-    weak var pathBarHost: NSView?
-    var pathBarHeight: CGFloat = 28
-
-    /// The bar's measured SwiftUI height (path row plus any find bar), pushed
-    /// in by `onGeometryChange`. Zero until the first measurement.
-    var barContentHeight: CGFloat = 0 {
-        didSet {
-            guard barContentHeight != oldValue else { return }
-            needsLayout = true
-        }
-    }
-
-    /// The bar's top edge follows `window.contentLayoutRect`, which moves
-    /// without resizing this view — entering/leaving full screen, and the
-    /// full-screen toolbar sliding in with the menu bar. None of those call
-    /// `layout()` here, so the bar kept a stale offset and height while the
-    /// clip view's automatic insets had already moved on.
-    private var contentLayoutObservation: NSKeyValueObservation?
-    private var windowObservers: [any NSObjectProtocol] = []
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        contentLayoutObservation = nil
-        windowObservers.forEach(NotificationCenter.default.removeObserver)
-        windowObservers = []
-        guard let window else { return }
-
-        contentLayoutObservation = window.observe(\.contentLayoutRect) { [weak self] _, _ in
-            MainActor.assumeIsolated { self?.needsLayout = true }
-        }
-        let names: [Notification.Name] = [
-            NSWindow.didEnterFullScreenNotification,
-            NSWindow.didExitFullScreenNotification,
-            NSWindow.didResizeNotification,
-        ]
-        windowObservers = names.map { name in
-            NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.needsLayout = true }
-            }
-        }
-    }
-
-    /// AppKit re-tiles on inset changes without always running `layout()`.
-    override func tile() {
-        super.tile()
-        layoutPathBar()
-    }
-
-    override func layout() {
-        super.layout()
-        layoutPathBar()
-    }
-
-    private func layoutPathBar() {
-        guard let pathBarHost else { return }
-
-        let windowTopInset: CGFloat
-        if let window = self.window {
-            let contentTopInView = convert(NSPoint(x: 0, y: window.contentLayoutRect.maxY), from: nil).y
-            windowTopInset = max(0, contentTopInView)
-        } else {
-            windowTopInset = 0
-        }
-
-        // Follow the bar's content: the find bar stacks under the path row.
-        let height = max(pathBarHeight, ceil(barContentHeight))
-
-        pathBarHost.frame = NSRect(
-            x: 0,
-            y: windowTopInset,
-            width: bounds.width,
-            height: height
-        )
-        // Keep the text below the bar; only write on change, since this
-        // re-triggers layout.
-        applyTopInset(windowTopInset + height)
-        if subviews.last !== pathBarHost {
-            addSubview(pathBarHost)
-        }
-    }
-
-    /// Sets the top inset synchronously and keeps the text anchored, so the
-    /// first lines are never left under the bar for a frame.
-    ///
-    /// - While the top of the document is showing (origin at or above 0 —
-    ///   which includes a freshly built editor, whose origin is still 0),
-    ///   the document is pinned to the new top.
-    /// - Scrolled further down, the origin moves by the change, so the line
-    ///   under the bar's old bottom edge stays right under its new one.
-    private func applyTopInset(_ top: CGFloat) {
-        let previous = contentInsets.top
-        guard previous != top else { return }
-        let clipView = contentView
-        var origin = clipView.bounds.origin
-        let showsDocumentTop = origin.y <= 0
-        contentInsets.top = top
-        origin.y = showsDocumentTop ? -top : max(origin.y - (top - previous), -top)
-        clipView.scroll(to: origin)
-        reflectScrolledClipView(clipView)
-    }
-}
-
-
-
-
 
 extension NSColor {
 

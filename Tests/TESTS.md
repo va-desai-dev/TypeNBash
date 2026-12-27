@@ -39,6 +39,35 @@ The Python check executes the actual SSH search script against local fixtures,
 covering unusual paths, root escape attempts, full reads, stale writes, permissions,
 and temporary-file cleanup. It does not require or establish an SSH connection.
 
+# Editor viewport checks
+
+```sh
+TNB_TEST_FULLSCREEN=1 python3 Tests/run-editor-checks.py /tmp/centcom-editor-build \
+  /path/to/SourcePackages EditorViewportIntegrationChecks.swift
+```
+
+The fixture mounts the project split in a temporary native window with a toolbar.
+It opens a Swift file with nested types and checks the pinned declaration,
+line number, syntax colors, edits, Find and text size changes, then switches files.
+It checks the accessory height, scroll insets, Find anchoring, resizing, disabled
+pinch zoom, text size commands, wrapping, and access to the last line.
+Omit `TNB_TEST_FULLSCREEN=1` to skip the
+full-screen transitions. Check the toolbar tint and blur visually in the workspace.
+
+# Preview viewport checks
+
+```sh
+TNB_TEST_FULLSCREEN=1 python3 Tests/run-editor-checks.py /path/to/DerivedData \
+  /path/to/SourcePackages PreviewViewportIntegrationChecks.swift
+```
+
+The fixture opens temporary Markdown, CSV, image, PDF and Word files in the
+project split. It checks Find anchoring, short documents, frozen grid headers,
+image sizing, toolbar backdrop coverage, clear image margins and the native
+document previews. It then checks WebKit with a
+simulated page, the browser controls and the bundled Help guide. Omit
+`TNB_TEST_FULLSCREEN=1` to skip the CSV, image, Word and browser full-screen transitions.
+
 # Find-bar keyboard focus checks
 
 ```sh
@@ -370,12 +399,15 @@ python3 Tests/run-runtime-checks.py /tmp/centcom-sgx-build \
 
 Checks cover unborn repositories and untracked files, stacked removals before additions and
 old/new line numbers, staged versus unstaged content, deletions, binary and large-file
-fallbacks, renames, and clean repositories. All changes occur in temporary fixtures.
-Set `CENTCOM_DIFF_PREVIEW=1` to also render a temporary native window and write
+fallbacks, renames, and clean repositories. Card checks exercise the 200-row limit,
+independent disclosures, and a refresh with unchanged row count.
+All changes occur in temporary fixtures. Set `CENTCOM_DIFF_PREVIEW=1` to also
+verify the window has one scroll view and no embedded editor, then write
 `/tmp/centcom-diff-preview.png` for visual inspection.
 
-Click the toolbar's two-arrow Changes button in a local workspace. Select a file,
-switch All Changes / Unstaged / Staged, and scroll the single comparison pane.
+Open Changes in a local workspace. Expand multiple files and scroll through
+them. On a patch longer than 200 rows, reveal the rest and then show fewer
+lines. Other disclosures should stay open. Resize the pane to check wrapping.
 Removed lines precede additions within each changed block. Deleted files have
 a struck-through filename and display their previous contents as removed lines. The viewer shows read-only saved-file patches with three
 context lines. Unsaved editor buffers are not included. Files larger than 2 MB
@@ -384,17 +416,18 @@ at 10,000 bytes. Refresh reloads external filesystem or Git changes.
 
 # CSV editing checks
 
-After building TypeNBash, run the native grid and preview-header checks:
+After building TypeNBash, run the native table checks in a logged-in macOS session.
 
 ```sh
-python3 Tests/run-runtime-checks.py /tmp/centcom-browser-build \
+python3 Tests/run-editor-checks.py /path/to/DerivedData \
   /path/to/SourcePackages CSVIntegrationChecks.swift
 ```
 
-This opens a temporary preview window and CSV fixture. It verifies double-click
-editing, pending-edit Save availability, Command-S through the actual header,
-Escape cancellation, Tab commit/navigation, and serialization of quotes,
-delimiters, line breaks, and empty cells. Requires a logged-in macOS GUI session.
+The fixture uses the AppKit field editor to verify pending edits, Command-S,
+Escape, Tab, Return and CSV serialization. It checks source row and column
+identity after sorting, dragging, renaming and searching columns. The preview
+viewport checks also compare the live row ruler with a full redraw during
+fractional scrolling and verify header alignment across toolbar changes.
 
 # Startup routing checks
 
@@ -447,10 +480,11 @@ python3 Tests/run-runtime-checks.py /tmp/centcom-browser-build \
 This mounts the production workspace in a temporary window and checks that a
 project owns exactly one console, the footer occupies the actual divider gap,
 status labels and blank areas hit the native divider, dragging the footer resizes
-it, the native console button receives separate clicks, repeated hide/show keeps
-the shell alive and restores its height, editor changes retain the shell PID and divider position, window resizing keeps valid terminal geometry without restarting the
-shell, and leaving project mode tears down the project console and vertical
-split. It uses an isolated preferences domain and temporary project folder.
+it, and the native console button receives separate clicks. It verifies the first
+reveal height, the button state after dragging closed and open, and preservation
+of both shell PID and console height through toggles, editor changes and window
+resizes. Closing the project must remove the split and terminate the shell.
+It uses an isolated preferences domain and temporary project folder.
 The runtime suite also checks that project console directory reports and local
 shell restarts preserve unsaved drafts.
 

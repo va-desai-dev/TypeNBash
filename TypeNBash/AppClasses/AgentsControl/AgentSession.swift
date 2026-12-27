@@ -56,6 +56,8 @@ final class AgentSession {
     var permissionMode: AgentPermissionMode = .ask
     var allowsCommands = false
     private(set) var snapshot: AgentSessionSnapshot
+    private(set) var conversations: [AgentSessionSnapshot] = []
+
     private(set) var isRunning = false
     private(set) var approval: AgentApproval?
     private(set) var persistenceError: String?
@@ -89,14 +91,17 @@ final class AgentSession {
         snapshot = AgentSessionSnapshot(provider: connection.kind, model: connection.model, connection: connection)
         if persists {
             do {
-                if var restored = try AgentConversationStore.shared.get().latest(workspace: workspaceID) {
+                let store = try AgentConversationStore.shared.get()
+                self.conversations = try store.all(workspace: workspaceID)
+                if var restored = self.conversations.first {
                     restored.conversation.settlePending(provider: restored.provider)
                     for index in restored.messages.indices where restored.messages[index].isStreaming {
                         restored.messages[index].isStreaming = false
                         restored.messages[index].isThinking = false
                         restored.messages[index].footnote = "Interrupted; completed edits were retained."
                         for block in restored.messages[index].blocks.indices {
-                            if case .tool(var tool) = restored.messages[index].blocks[block].kind, tool.output == nil {
+                            if case .tool(var tool) = restored.messages[index].blocks[block].kind,
+                               tool.output == nil {
                                 tool.output = "Interrupted; inspect current state before retrying."
                                 tool.isError = true
                                 restored.messages[index].blocks[block].kind = .tool(tool)
@@ -105,8 +110,99 @@ final class AgentSession {
                     }
                     snapshot = restored
                 }
-            } catch { persistenceError = "Conversation storage: " + error.localizedDescription }
+            } catch {
+                persistenceError = "Conversation storage: " + error.localizedDescription
+            }
         }
+    }
+
+    func deleteConversation(_ target: AgentSessionSnapshot) {
+        if target.id == snapshot.id {
+            task?.cancel()
+            isRunning = false
+            approval = nil
+        }
+
+        if persists, let store = try? AgentConversationStore.shared.get() {
+            try? store.delete(id: target.id)
+            conversations = (try? store.all(workspace: workspaceID)) ?? []
+        } else {
+            conversations.removeAll { $0.id == target.id }
+        }
+
+        if target.id == snapshot.id {
+            if var next = conversations.first {
+                next.conversation.settlePending(provider: next.provider)
+                snapshot = next
+            } else {
+                let connection = AgentSettings.shared.connection
+                snapshot = AgentSessionSnapshot(
+                    provider: connection.kind,
+                    model: connection.model,
+                    connection: connection
+                )
+            }
+        }
+    }
+
+
+    func selectConversation(_ target: AgentSessionSnapshot) {
+        guard target.id != snapshot.id else { return }
+        task?.cancel()
+        isRunning = false
+        approval = nil
+        if persists, let store = try? AgentConversationStore.shared.get(), !snapshot.messages.isEmpty {
+            try? store.save(snapshot, workspace: workspaceID)
+        }
+        var next = target
+        next.conversation.settlePending(provider: next.provider)
+        for index in next.messages.indices where next.messages[index].isStreaming {
+            next.messages[index].isStreaming = false
+            next.messages[index].isThinking = false
+            next.messages[index].footnote = "Interrupted; completed edits were retained."
+            for block in next.messages[index].blocks.indices {
+                if case .tool(var tool) = next.messages[index].blocks[block].kind,
+                   tool.output == nil {
+                    tool.output = "Interrupted; inspect current state before retrying."
+                    tool.isError = true
+                    next.messages[index].blocks[block].kind = .tool(tool)
+                }
+            }
+        }
+        snapshot = next
+        if persists, let store = try? AgentConversationStore.shared.get() {
+            conversations = (try? store.all(workspace: workspaceID)) ?? conversations
+        }
+    }
+
+
+    func switchTo(snapshot newSnapshot: AgentSessionSnapshot) {
+        task?.cancel()
+        isRunning = false
+        approval = nil
+        if persists {
+            try? AgentConversationStore.shared.get().save(snapshot, workspace: workspaceID)
+            listConversation(snapshot)
+        }
+        snapshot = newSnapshot
+    }
+
+    func startNewChat() {
+        task?.cancel()
+        isRunning = false
+        approval = nil
+        if persists {
+            try? AgentConversationStore.shared.get().save(snapshot, workspace: workspaceID)
+            listConversation(snapshot)
+        }
+        let connection = AgentSettings.shared.connection
+        snapshot = AgentSessionSnapshot(
+            provider: connection.kind,
+            model: connection.model,
+            connection: connection,
+            updatedAt: .now
+        )
+        save()
     }
 
     func newConversation() {
@@ -114,7 +210,7 @@ final class AgentSession {
         let connection = AgentSettings.shared.connection
         do { _ = try connection.apiBaseURL(); configurationError = nil }
         catch { configurationError = error.localizedDescription; return }
-        snapshot = AgentSessionSnapshot(provider: connection.kind, model: connection.model, connection: connection)
+        snapshot = AgentSessionSnapshot(provider: connection.kind, model: connection.model, connection: connection, updatedAt: .now)
         save()
     }
 
@@ -129,6 +225,8 @@ final class AgentSession {
         }
         snapshot.messages.append(ChatMessage(role: .user, blocks: [TranscriptBlock(kind: .text(prompt))]))
         snapshot.messages.append(ChatMessage(role: .assistant, isStreaming: true))
+        // Only a new message counts as activity for chat-list ordering.
+        snapshot.updatedAt = .now
         let index = snapshot.messages.count - 1
         inputTokens = 0; outputTokens = 0; isRunning = true
         save()
@@ -219,7 +317,6 @@ final class AgentSession {
             snapshot.changes.append(change)
             return .init(id: call.id, output: "Applied \(change.path)." + (change.after.map { " Revision: " + AgentWorkspaceAccess.revision(Data($0.utf8)) } ?? ""))
         }
-        #if DIRECT_DISTRIBUTION && !APP_STORE
         if call.name == "run_command" {
             guard allowsCommands, isLocal, let command = call.arguments["command"].string,
                   let timeout = call.arguments["timeout_seconds"].integer else { throw AgentFailure("Local commands are disabled or invalid.") }
@@ -229,7 +326,6 @@ final class AgentSession {
             let output = try await AgentLocalCommand().run(command: command, root: workingDirectory, timeout: timeout)
             return .init(id: call.id, output: output)
         }
-        #endif
         return try await .init(id: call.id, output: tools.read(call))
     }
 
@@ -244,9 +340,12 @@ final class AgentSession {
                     revision: AgentWorkspaceAccess.revision(Data(after.utf8)))
                 try await AgentEditorCoordinator.shared.commit(inverse, access: workspaceAccess())
                 snapshot.changes.removeAll { $0.id == change.id }
+                snapshot.updatedAt = .now
                 save()
             } catch {
                 snapshot.messages.append(ChatMessage(role: .assistant, error: error.localizedDescription))
+                snapshot.updatedAt = .now
+                save()
             }
             isRunning = false; task = nil
         }
@@ -275,10 +374,25 @@ final class AgentSession {
 
     private func save() {
         guard persists else { return }
-        do { try AgentConversationStore.shared.get().save(snapshot, workspace: workspaceID); persistenceError = nil }
-        catch {
+        do {
+            try AgentConversationStore.shared.get().save(snapshot, workspace: workspaceID)
+            persistenceError = nil
+            listConversation(snapshot)
+        } catch {
             persistenceError = "Conversation storage: " + error.localizedDescription
             task?.cancel()
         }
+    }
+
+    /// Mirrors a just-saved chat into the sidebar list in memory (insert or
+    /// replace, then re-sort by last activity) so it appears without
+    /// re-fetching and decoding every stored conversation.
+    private func listConversation(_ chat: AgentSessionSnapshot) {
+        if let index = conversations.firstIndex(where: { $0.id == chat.id }) {
+            conversations[index] = chat
+        } else {
+            conversations.append(chat)
+        }
+        conversations.sort { ($0.updatedAt ?? .distantPast) > ($1.updatedAt ?? .distantPast) }
     }
 }

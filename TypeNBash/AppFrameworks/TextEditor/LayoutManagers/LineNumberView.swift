@@ -195,15 +195,35 @@ final class LineNumberView: NSRulerView {
 
     private func drawFolding() {
         guard !foldableRanges.isEmpty, let layout = textView?.layoutManager as? LayoutManager else { return }
+        enumerateFoldControls { range, rect in
+            self.drawFoldControl(in: rect, folded: layout.foldedRanges.contains(range))
+        }
+    }
+
+    private func drawFoldControl(in rect: NSRect, folded: Bool) {
         let config = NSImage.SymbolConfiguration(pointSize: 9, weight: .semibold)
             .applying(.init(paletteColors: [textColor]))
-        enumerateFoldControls { range, rect in
-            let folded = layout.foldedRanges.contains(range)
-            let name = folded ? "chevron.right" : "chevron.down"
-            guard let icon = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
-                .withSymbolConfiguration(config) else { return }
-            let origin = NSPoint(x: rect.midX - icon.size.width / 2, y: rect.midY - icon.size.height / 2)
-            icon.draw(at: origin, from: .zero, operation: .sourceOver, fraction: folded ? 1 : 0.65)
+        let name = folded ? "chevron.right" : "chevron.down"
+        guard let icon = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+            .withSymbolConfiguration(config) else { return }
+        let origin = NSPoint(x: rect.midX - icon.size.width / 2, y: rect.midY - icon.size.height / 2)
+        icon.draw(in: NSRect(origin: origin, size: icon.size), from: .zero, operation: .sourceOver,
+                  fraction: folded ? 1 : 0.65, respectFlipped: true, hints: nil)
+    }
+
+    func drawPinnedLine(_ line: Int, in rect: NSRect) {
+        guard showsNumbers, let drawingInfo, let layout = textView?.layoutManager as? LayoutManager else { return }
+        let label = String(line) as NSString
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.lineNumberFont(ofSize: drawingInfo.fontSize),
+            .foregroundColor: foregroundColor()
+        ]
+        let size = label.size(withAttributes: attributes)
+        label.draw(at: NSPoint(x: rect.maxX - foldingWidth - drawingInfo.charWidth - size.width,
+                               y: rect.midY - size.height / 2), withAttributes: attributes)
+        if let range = foldableRanges[line] {
+            let control = NSRect(x: rect.maxX - foldingWidth, y: rect.minY, width: foldingWidth, height: rect.height)
+            drawFoldControl(in: control, folded: layout.foldedRanges.contains(range))
         }
     }
 
@@ -449,7 +469,7 @@ final class LineNumberView: NSRulerView {
     /// - Parameter textView: The text view to observe.
     private func observeTextView(_ textView: NSTextView) {
         
-        assert(textView.enclosingScrollView?.contentView != nil)
+        guard let scrollView = textView.enclosingScrollView else { return assertionFailure() }
         
         self.textViewObservers = [
             NotificationCenter.default.publisher(for: NSTextStorage.didProcessEditingNotification, object: textView.textStorage)
@@ -471,7 +491,7 @@ final class LineNumberView: NSRulerView {
             NotificationCenter.default.publisher(for: NSView.frameDidChangeNotification, object: textView)
                 .sink { [weak self] _ in self?.needsDisplay = true },
             
-            NotificationCenter.default.publisher(for: NSView.boundsDidChangeNotification, object: textView.enclosingScrollView?.contentView)
+            NotificationCenter.default.publisher(for: NSView.boundsDidChangeNotification, object: scrollView.contentView)
                 .sink { [weak self] _ in self?.needsDisplay = true },
             
             textView.publisher(for: \.defaultParagraphStyle?.lineHeightMultiple)
@@ -484,7 +504,7 @@ final class LineNumberView: NSRulerView {
             textView.publisher(for: \.font)
                 .sink { [weak self] _ in self?.needsUpdateDrawingInfo = true },
             
-            textView.publisher(for: \.scale)
+            scrollView.publisher(for: \.magnification)
                 .sink { [weak self] _ in self?.needsUpdateDrawingInfo = true },
         ]
     }

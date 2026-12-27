@@ -7,12 +7,16 @@ import TextEditing
 /// or another window through the application-wide responder chain.
 @Observable final class EditorSession {
     @ObservationIgnored weak var textView: EditorTextView?
-    @ObservationIgnored weak var csvGrid: CSVGridBodyView?
+    @ObservationIgnored weak var csvDataset: CSVDataset?
+    @ObservationIgnored var commitCSVEdit: (() -> Void)?
+    var mdViewSelection: MDViewStyle = .fancy
     var markdownFinder: MarkdownFindController?
     var findTextView: NSTextView? { markdownFinder?.textView ?? textView }
     var hasPendingCSVEdit = false
     var syntaxController: SyntaxController?
     var position = "Ln 1, Col 1"
+    /// The jump bar follows the caret independently of the pinned declaration.
+    var caretAnchorLocation = 0
     var selectedFontTraits: NSFontTraitMask = []
     var selectedHeadingLevel: Int? = 0
     var canSetHeadingLevel = false
@@ -67,8 +71,9 @@ import TextEditing
     }
 
     func csvSnapshot(scope: CSVSnapshot.Scope = .allRows) throws -> CSVSnapshot {
-        guard let csvGrid else { throw CSVSnapshotError.noTable }
-        return try csvGrid.snapshot(scope: scope)
+        commitCSVEdit?()
+        guard let csvDataset else { throw CSVSnapshotError.noTable }
+        return csvDataset.snapshot(scope: scope)
     }
 
     /// The line prefix that delimits runnable cells in a script, as in RStudio,
@@ -198,7 +203,8 @@ struct EditorOptions: Equatable {
     var tabWidth = 4
     var showsChanges = true
 
-    func apply(to view: EditorTextView) {
+    func apply(to canvas: CodeCanvasView) {
+        let view = canvas.textView
         if view.showsInvisibles != showsInvisibles { view.showsInvisibles = showsInvisibles }
         if view.showsIndentGuides != showsIndentGuides { view.showsIndentGuides = showsIndentGuides }
         if let ruler = view.enclosingScrollView?.verticalRulerView as? LineNumberView {
@@ -207,7 +213,7 @@ struct EditorOptions: Equatable {
             ruler.toolTip = showsChanges ? "Changes: Diff Additions = added, blue = modified, Diff Deletions = deleted" : nil
         }
         view.enclosingScrollView?.rulersVisible = showsLineNumbers || showsChanges
-        view.wrapsLines = wrapsLines
+        canvas.setWrapping(wrapsLines)
         view.isAutomaticCompletionEnabled = automaticCompletion
         view.isAutomaticTabExpansionEnabled = usesSpaces
         if view.tabWidth != tabWidth { view.tabWidth = tabWidth }

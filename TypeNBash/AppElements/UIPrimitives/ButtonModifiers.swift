@@ -11,12 +11,18 @@ import SwiftUI
 struct NavigatorButtonStyle: ButtonStyle {
     let iconName: String
     @State private var isHovered = false
+    var isFirst: Bool = false
+    var isLast: Bool = false
 
     func makeBody(configuration: Configuration) -> some View {
         HStack(alignment: .center , spacing: 8) {
             configuration.label
                 .lineLimit(1)
-            Image(systemName: isHovered ? "chevron.up.chevron.down" : "chevron.compact.forward")
+            if !isLast {
+                Image(systemName: isHovered ? "chevron.up.chevron.down" : "chevron.compact.forward")
+            } else if isLast && isHovered {
+                Image(systemName: "chevron.up.chevron.down")
+            }
         }
         .padding(.horizontal, 3)
         .padding(.vertical, 3)
@@ -34,8 +40,8 @@ struct NavigatorButtonStyle: ButtonStyle {
 
 // Extension for clean modifiers
 extension ButtonStyle where Self == NavigatorButtonStyle {
-    static func navigator(icon: String) -> NavigatorButtonStyle {
-        NavigatorButtonStyle(iconName: icon)
+    static func navigator(icon: String, isFirst: Bool = false, isLast: Bool = false) -> NavigatorButtonStyle {
+        NavigatorButtonStyle(iconName: icon, isFirst: isFirst, isLast: isLast)
     }
 }
 

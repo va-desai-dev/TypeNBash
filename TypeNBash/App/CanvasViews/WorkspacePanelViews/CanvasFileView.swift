@@ -14,8 +14,6 @@ struct FileViewer: View {
     /// Owned by the enclosing SwiftUI view and shared with the header and
     /// footer, which drive and read this editor's text view.
     let session: EditorSession
-    /// Whether `.md` files render formatted or open in the code editor.
-    var mdViewSelection: MDViewStyle = .fancy
     @State private var editorIsFocused = true
 
     @AppStorage(.editorShowsInvisibles) private var showsInvisibles: Bool
@@ -70,50 +68,7 @@ struct FileViewer: View {
 
     @ViewBuilder private var previewContent: some View {
         switch model.preview {
-            case .text(let contents):
-                CodeEditorTextView(
-                    text: Binding(
-                        get: { contents },
-                        set: { model.updatePreviewText($0) }
-                    ),
-                    fileURL: model.selectedFile, options: options, session: session, model: model,
-                    savedText: model.editorGitBaseline ?? model.savedPreviewText,
-                    comparesWithGit: model.comparesEditorWithGit,
-                    sourceNavigationID: session.sourceNavigation?.id)
-                // Each file gets a fresh editor, grammar, and undo stack.
-                .id(model.selectedFile)
-
-            case .table(let table):
-                CSVPreviewView(table: table, session: session, onEdit: model.updatePreviewTable)
-                // Each file gets a fresh grid, the way each file gets a
-                // fresh editor above.
-                    .id(model.selectedFile)
-            case .none, .unsupported, .failed:
-                // The split view only keeps its toolbar translucent over a
-                // scroll view, so an empty one backs `canvasEmptyOverlay`.
-                ScrollView {}
-                    .scrollContentBackground(.hidden)
-            case .document(let data):
-                DocumentPreviewView(data: data)
-                    .id(model.selectedFile)
-            case .word(let document):
-                WordPreviewView(document: document)
-                    .id(document.url)
-            case .image(let data):
-                ImagePreviewView(data: data)
-                    .id(model.selectedFile)
-            case .markdown(let text) where mdViewSelection == .plain:
-                CodeEditorTextView(
-                    text: Binding(
-                        get: { text },
-                        set: { model.updatePreviewText($0) }
-                    ),
-                    fileURL: model.selectedFile, options: options, session: session, model: model,
-                    savedText: model.editorGitBaseline ?? model.savedPreviewText,
-                    comparesWithGit: model.comparesEditorWithGit,
-                    sourceNavigationID: session.sourceNavigation?.id)
-                .id([model.selectedFile?.absoluteString, "plain"])
-            case .markdown(let text):
+            case .markdown(let text) where session.mdViewSelection == .fancy:
                 MarkdownEditor(
                     mdText: Binding(
                         get: { text },
@@ -121,7 +76,44 @@ struct FileViewer: View {
                     ),
                     editorIsFocused: $editorIsFocused,
                     session: session)
+                .ignoresSafeArea(.container, edges: .top)
                 .id(model.selectedFile)
+            case .text(let contents), .markdown(let contents):
+                CodeEditorTextView(
+                    text: Binding(
+                        get: { contents },
+                        set: { model.updatePreviewText($0) }
+                    ),
+                    fileURL: model.selectedFile, options: options, session: session,
+                    savedText: model.editorGitBaseline ?? model.savedPreviewText,
+                    comparesWithGit: model.comparesEditorWithGit,
+                    sourceNavigationID: session.sourceNavigation?.id)
+                .ignoresSafeArea(.container, edges: .top)
+                // Each file gets a fresh editor, grammar, and undo stack.
+                .id(model.selectedFile)
+
+            case .table(let dataset):
+                CSVPreviewView(dataset: dataset, session: session)
+                    .id(ObjectIdentifier(dataset))
+            case .none, .unsupported, .failed:
+                // The split view only keeps its toolbar translucent over a
+                // scroll view, so an empty one backs `canvasEmptyOverlay`.
+                ScrollView {}
+                    .scrollContentBackground(.hidden)
+            case .document(let data):
+                DocumentPreviewView(data: data)
+                    .ignoresSafeArea(.container, edges: .top)
+                    .id(model.selectedFile)
+            case .word(let document):
+                GeometryReader { geometry in
+                    WordPreviewView(document: document, topInset: geometry.safeAreaInsets.top)
+                        .ignoresSafeArea(.container, edges: .top)
+                        .id(document.url)
+                }
+            case .image(let data):
+                ImagePreviewView(data: data)
+                    .ignoresSafeArea(.container, edges: .top)
+                    .id(model.selectedFile)
         }
     }
 }
@@ -129,10 +121,8 @@ import MarkdownEngine
 import MarkdownEngineLatex
 
 
-// MARK: MARKDOWN ENGINE RENDERER TEST
+// MARK: - Formatted Markdown
 
-/// swift-markdown-engine's editor. Formatted now shows `RichMarkdownEditor`; this
-/// stays for comparison.
 struct MarkdownEditor: View {
     @Binding var mdText: String
 
@@ -153,6 +143,7 @@ struct MarkdownEditor: View {
 
         config.extensions = [HighlightExtension(), StrikethroughExtension()]
         config.directives = [FontDirective(), ColorDirective()]
+        config.usesNativeScrolling = true
         config.scrollers.hasHorizontalScroller = false
         config.spellChecking = SpellCheckingPolicy(
             continuousSpellChecking: false,

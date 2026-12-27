@@ -1,21 +1,25 @@
 import SwiftUI
 
 /// AppKit owns divider geometry; SwiftUI only supplies each pane's content.
-struct ProjectSplitView<Editor: View, Footer: View, Console: View>: NSViewControllerRepresentable {
+struct ProjectSplitView<Editor: View, Header: View, Footer: View, Console: View>: NSViewControllerRepresentable {
     @Binding var hideConsole: Bool
     @ViewBuilder let editor: Editor
+    @ViewBuilder let header: Header
     @ViewBuilder let footer: Footer
     @ViewBuilder let console: Console
 
     func makeNSViewController(context: Context) -> Controller {
-        Controller(editor: editor, footer: footer, console: console)
+        Controller(editor: editor, header: header, footer: footer, console: console)
     }
 
     func updateNSViewController(_ controller: Controller, context: Context) {
         controller.editor.rootView = editor
+        controller.header.rootView = header
         controller.console.rootView = console
         controller.footerSplit.updateFooter(footer)
-        controller.onConsoleHiddenChange = { hideConsole = $0 }
+        controller.onConsoleHiddenChange = { [binding = $hideConsole] hidden in
+            if binding.wrappedValue != hidden { binding.wrappedValue = hidden }
+        }
         controller.setConsoleHidden(hideConsole)
     }
 
@@ -30,14 +34,16 @@ struct ProjectSplitView<Editor: View, Footer: View, Console: View>: NSViewContro
 
     final class Controller: NSSplitViewController {
         let editor: NSHostingController<Editor>
+        let header: NSHostingView<Header>
         let console: NSHostingController<Console>
         let footerSplit: FooterSplitView<Footer>
-        private var placedDivider = false
+        private var collapseObservation: NSKeyValueObservation?
         var onConsoleHiddenChange: ((Bool) -> Void)?
 
-        init(editor: Editor, footer: Footer, console: Console) {
+        init(editor: Editor, header: Header, footer: Footer, console: Console) {
             footerSplit = FooterSplitView(footer: footer)
             self.editor = NSHostingController(rootView: editor)
+            self.header = NSHostingView(rootView: header)
             self.console = NSHostingController(rootView: console)
             super.init(nibName: nil, bundle: nil)
             // Pane contents must not propose a new split size when a file changes.
@@ -49,22 +55,33 @@ struct ProjectSplitView<Editor: View, Footer: View, Console: View>: NSViewContro
             let editorItem = NSSplitViewItem(viewController: self.editor)
             editorItem.minimumThickness = 0
             let consoleItem = NSSplitViewItem(viewController: self.console)
-            consoleItem.minimumThickness = 0
-            consoleItem.holdingPriority = .init(rawValue: 250)
+            // Let the editor absorb window resizes. A positive minimum lets
+            // AppKit collapse a dragged pane instead of leaving it at zero.
+            consoleItem.minimumThickness = 36
+            consoleItem.canCollapse = true
+            consoleItem.collapseBehavior = .preferResizingSiblingsWithFixedSplitView
+            consoleItem.holdingPriority = .init(rawValue: 260)
             addSplitViewItem(editorItem)
             addSplitViewItem(consoleItem)
-            footerSplit.onToggleConsole = { [weak self] in
-                guard let self else { return }
-                // A console dragged down to nothing is still expanded, so collapsing
-                // it would change nothing on screen. Bring it back up instead.
-                if !self.splitViewItems[1].isCollapsed, self.console.view.frame.height < 1 {
-                    self.placeDivider()
-                    self.footerSplit.updateConsoleButton(hidden: false)
-                    return
+            // The accessory participates in AppKit's toolbar and scroll insets.
+            // Its intrinsic height follows Find/Replace and collapses for other previews.
+            self.header.sizingOptions = [.intrinsicContentSize]
+            let accessory = NSSplitViewItemAccessoryViewController()
+            accessory.automaticallyAppliesContentInsets = false
+            accessory.view = self.header
+            editorItem.addTopAlignedAccessoryViewController(accessory)
+
+            // The shell needs a usable initial size even when launched collapsed.
+            // AppKit owns all subsequent sizing and divider restoration.
+            self.console.view.setFrameSize(NSSize(width: CanvasColumns.contentMinimum, height: 260))
+            collapseObservation = consoleItem.observe(\.isCollapsed, options: [.new]) { [weak self] item, _ in
+                MainActor.assumeIsolated {
+                    self?.footerSplit.updateConsoleButton(hidden: item.isCollapsed)
+                    self?.onConsoleHiddenChange?(item.isCollapsed)
                 }
-                let hidden = !self.splitViewItems[1].isCollapsed
-                self.setConsoleHidden(hidden)
-                self.onConsoleHiddenChange?(hidden)
+            }
+            footerSplit.onToggleConsole = { [weak consoleItem] in
+                consoleItem?.isCollapsed.toggle()
             }
         }
 
@@ -79,43 +96,12 @@ struct ProjectSplitView<Editor: View, Footer: View, Console: View>: NSViewContro
         }
 
         func setConsoleHidden(_ hidden: Bool) {
-            if splitViewItems[1].isCollapsed != hidden {
-                splitViewItems[1].isCollapsed = hidden
-                // Settle the panes now; otherwise the revealed console keeps its old
-                // frame over the editor for a frame before the split re-divides.
-                splitView.layoutSubtreeIfNeeded()
-            }
-            footerSplit.updateConsoleButton(hidden: hidden)
+            let item = splitViewItems[1]
+            if item.isCollapsed != hidden { item.isCollapsed = hidden }
         }
 
         override func splitView(_ splitView: NSSplitView, shouldHideDividerAt dividerIndex: Int) -> Bool {
             false
-        }
-
-        override func viewDidLayout() {
-            super.viewDidLayout()
-            guard !placedDivider, splitView.bounds.height > 200 else { return }
-            // The first pass sizes the split view before its panes, and a position
-            // set against zero-height panes is not kept: the console would remember
-            // the whole height and flash over the editor on its next reveal.
-            guard splitView.arrangedSubviews.contains(where: { $0.frame.height > 0 }) else {
-                DispatchQueue.main.async { [weak self] in self?.view.needsLayout = true }
-                return
-            }
-            placedDivider = true
-            // Placing the divider un-collapses the console, so size it expanded and
-            // then put back whatever the binding asked for.
-            let consoleItem = splitViewItems[1]
-            let hidden = consoleItem.isCollapsed
-            consoleItem.isCollapsed = false
-            placeDivider()
-            consoleItem.isCollapsed = hidden
-        }
-
-        /// Gives the console its default height above the bottom edge.
-        private func placeDivider() {
-            splitView.setPosition(max(120, splitView.bounds.height - 260 - splitView.dividerThickness),
-                                  ofDividerAt: 0)
         }
     }
 }

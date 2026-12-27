@@ -22,7 +22,8 @@ let package = Package(
         .package(path: "../swift-markdown-engine"),
         .package(url: "https://github.com/ibrahimcetin/SwiftGitX.git", exact: "0.4.0"),
         .package(url: "https://github.com/sparkle-project/Sparkle.git", from: "2.6.0"),
-        .package(url: "https://github.com/migueldeicaza/SwiftTerm.git", from: "1.2.0"),
+        // Vendored SwiftTerm 1.99.6 with a local QoS patch; see THIRDPARTYNOTICES.md.
+        .package(path: "../SwiftTerm"),
         .package(url: "https://github.com/mgriebling/SwiftMath", from: "1.8.0"),
 
         // Keep the grammar revisions in sync with the bundled highlight and outline queries.

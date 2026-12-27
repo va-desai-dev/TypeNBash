@@ -109,7 +109,6 @@ final class EditorTextView: NSTextView, CurrentLineHighlighting, MultiCursorEdit
     
     var showsPageGuide = false  { didSet { self.setNeedsDisplay(self.frame, avoidAdditionalLayout: true) } }
     var pageGuideColumn: Int = 80  { didSet { self.setNeedsDisplay(self.frame, avoidAdditionalLayout: true)} }
-    var overscrollRate: Double = 0  { didSet { self.invalidateOverscrollRate() } }
     
     var highlightsBraces = false
     var highlightsSelectionInstance = false  { didSet { self.invalidateInstanceHighlights() } }
@@ -130,10 +129,6 @@ final class EditorTextView: NSTextView, CurrentLineHighlighting, MultiCursorEdit
     var selectionOrigins: [Int] = []
     var insertionIndicators: [NSTextInsertionIndicator] = []
     private(set) var isPerformingRectangularSelection = false
-    
-    // for Scaling extension
-    var initialMagnificationScale: CGFloat = 0
-    var deferredMagnification: CGFloat = 0
     
     var customSurroundPair: Pair<String>?
     
@@ -161,7 +156,6 @@ final class EditorTextView: NSTextView, CurrentLineHighlighting, MultiCursorEdit
 
     private var cachedContextMenu: NSMenu?
     
-    private lazy var overscrollResizingDebouncer = Debouncer { [weak self] in self?.invalidateOverscrollRate() }
     
     private var textHighlightColor: NSColor = .controlAccentColor
     private var instanceHighlightTask: Task<Void, any Error>?
@@ -279,7 +273,7 @@ final class EditorTextView: NSTextView, CurrentLineHighlighting, MultiCursorEdit
         
         let scale = coder.decodeDouble(forKey: SerializationKey.scale)
         if scale != 1, scale > 0 {
-            self.scale = scale
+            self.enclosingScrollView?.magnification = scale
         }
         
         let tabWidth = coder.decodeInteger(forKey: SerializationKey.tabWidth)
@@ -300,7 +294,6 @@ final class EditorTextView: NSTextView, CurrentLineHighlighting, MultiCursorEdit
     
     override var textContainerOrigin: NSPoint {
         
-        // append inset only to the bottom for overscroll
         NSPoint(x: super.textContainerOrigin.x, y: Self.textContainerInset.height)
             .offsetBy(dy: (self.layoutOrientation == .vertical) ? self.bounds.minY.rounded() : 0)
     }
@@ -419,10 +412,6 @@ final class EditorTextView: NSTextView, CurrentLineHighlighting, MultiCursorEdit
         
         guard newSize != oldSize else { return }
         
-        if !self.inLiveResize {
-            self.overscrollResizingDebouncer.schedule()
-        }
-        
         self.needsUpdateInsertionIndicators = true
         self.needsUpdateLineHighlight = true
     }
@@ -432,7 +421,6 @@ final class EditorTextView: NSTextView, CurrentLineHighlighting, MultiCursorEdit
         
         super.viewDidEndLiveResize()
         
-        self.overscrollResizingDebouncer.schedule()
         self.updateTextTouchBarItems()
     }
     
@@ -1151,12 +1139,6 @@ final class EditorTextView: NSTextView, CurrentLineHighlighting, MultiCursorEdit
             self.baseWritingDirection = .leftToRight
         }
         
-        // reset text wrapping width
-        if self.wrapsLines {
-            let keyPath = (orientation == .vertical) ? \NSSize.height : \NSSize.width
-            self.frame.size[keyPath: keyPath] = self.contentAreaSize[keyPath: keyPath]
-        }
-        
         // update keyboard shortcuts
         NSApp.mainMenu?.updateAll()
     }
@@ -1712,40 +1694,6 @@ final class EditorTextView: NSTextView, CurrentLineHighlighting, MultiCursorEdit
         if let lineHeight = (self.layoutManager as? LayoutManager)?.lineHeight {
             self.enclosingScrollView?.lineScroll = lineHeight
         }
-    }
-    
-    
-    /// Calculates the overscroll amount and applies it.
-    private func invalidateOverscrollRate() {
-        
-        guard let layoutManager = self.layoutManager as? LayoutManager else { return }
-        
-        let visibleRect = self.visibleRect
-        let inset = self.overscrollRate * (visibleRect.height - layoutManager.lineHeight)
-        
-        // halve inset since the input value will be added to both top and bottom
-        let height = max((inset / 2).rounded(.down), Self.textContainerInset.height)
-        let diff = height - self.textContainerInset.height
-        
-        guard diff != 0 else { return }
-        
-        let heightPath = (self.layoutOrientation == .vertical) ? \NSSize.width : \NSSize.height
-        self.textContainerInset.height = height
-        self.frame.size[keyPath: heightPath] += 2 * diff
-        
-        // invoke `setToFit()` but only when needed to avoid heavy calculation by large document
-        // -> `setToFit()` is required to remove the extra height of the frame that contains a blank margin already
-        //    due to the smaller text content than the visible rect (macOS 10.15).
-        guard let textContainer = self.textContainer else { return assertionFailure() }
-        let maxVisibleYGlyphIndex = layoutManager.glyphIndex(for: NSPoint(x: 0, y: visibleRect.height), in: textContainer)
-        let maxVisibleY = layoutManager.isValidGlyphIndex(maxVisibleYGlyphIndex)
-            ? layoutManager.lineFragmentRect(forGlyphAt: maxVisibleYGlyphIndex, effectiveRange: nil, withoutAdditionalLayout: true).maxY
-            : 0
-        if maxVisibleY < visibleRect.height {
-            self.sizeToFit()
-        }
-        
-        self.scrollToVisible(visibleRect)
     }
     
     

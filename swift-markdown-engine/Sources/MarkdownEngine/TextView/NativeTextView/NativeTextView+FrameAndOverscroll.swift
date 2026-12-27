@@ -30,7 +30,7 @@ extension NativeTextView {
             minimumHeight: lineHeight,
             forceFullLayout: pendingFullLayoutMeasure
         )
-        let visibleHeight = scrollView.contentView.bounds.height
+        let visibleHeight = scrollView.editorViewportHeight
         let resolvedOverscroll = resolvedOverscroll(
             baseContentHeight: measured,
             visibleHeight: visibleHeight,
@@ -59,7 +59,7 @@ extension NativeTextView {
         let lineHeight = layoutBridgeDefaultLineHeight(for: self.baseFont, using: layoutBridge)
         let resolved = resolvedOverscroll(
             baseContentHeight: baseContentHeight,
-            visibleHeight: scrollView.contentView.bounds.height,
+            visibleHeight: scrollView.editorViewportHeight,
             lineHeight: lineHeight
         )
         guard abs(resolved - activeBottomOverscroll) > 0.5 else { return }
@@ -199,7 +199,7 @@ extension NativeTextView {
             // needs to fill the viewport MINUS that band for the whole document view to fill
             // the viewport on short docs (header + textView ≥ viewport).
             let headerH = (superview as? NativeTextViewContainer)?.headerHeight ?? 0
-            let scrollViewHeight = max((enclosingScrollView?.contentView.bounds.height ?? 0) - headerH, 0)
+            let scrollViewHeight = max((enclosingScrollView?.editorViewportHeight ?? 0) - headerH, 0)
             height = max(contentHeight, scrollViewHeight)
         case .fitsContent:
             height = contentHeight
@@ -387,7 +387,7 @@ extension NativeTextView {
         }
         tlm.enumerateTextLayoutFragments(from: start, options: [.ensuresLayout]) { fragment in
             let cv = scrollView.contentView
-            let insetsTop = scrollView.contentInsets.top
+            let insetsTop = cv.contentInsets.top
             // Reveal the CARET's line, not the whole layout fragment. An active image/latex embed
             // renders its block below the source line via paragraphSpacing, so layoutFragmentFrame is
             // as tall as the image; revealing its maxY would scroll the viewport down by the block
