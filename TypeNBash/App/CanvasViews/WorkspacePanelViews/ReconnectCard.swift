@@ -90,3 +90,15 @@ struct ReconnectCard: View {
                   onClose: {})
         .frame(width: 700, height: 260)
 }
+
+extension View {
+    /// Greys out a surface that reads or writes the workspace while its SSH
+    /// connection is lost. Hit testing is dropped as well as `disabled`, so
+    /// AppKit-backed lists and outlines inside can't be driven either.
+    func unavailableWhileDisconnected(_ isDisconnected: Bool) -> some View {
+        disabled(isDisconnected)
+            .opacity(isDisconnected ? 0.45 : 1)
+            .allowsHitTesting(!isDisconnected)
+            .animation(.default, value: isDisconnected)
+    }
+}

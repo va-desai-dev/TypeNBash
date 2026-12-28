@@ -51,6 +51,11 @@ struct ProjectWorkspaceView: View {
         sidebarPanel == .navigation && selectedTab == .git ? git.diff : nil
     }
 
+    /// An SSH project whose connection is lost: everything that reaches the
+    /// host is greyed out until it reconnects. The editor stays editable, since
+    /// typing only changes the in-memory draft; saving waits for the link.
+    private var isDisconnected: Bool { session.lostConnection != nil }
+
     private var activeAgentSession: AgentSession? {
         if sidebarPanel == .agents, showingAgentChat, let agent = session.agent {
             return agent
@@ -70,8 +75,10 @@ struct ProjectWorkspaceView: View {
                     Group {
                         if let canvasDiff {
                             GitDiffView(model: canvasDiff, showsFooter: false)
+                                .unavailableWhileDisconnected(isDisconnected)
                         } else if let activeAgentSession {
                             AgenticChatView(session: activeAgentSession)
+                                .unavailableWhileDisconnected(isDisconnected)
                         } else {
                             WorkspacePane(model: session.fileBrowser, session: editorSession,
                                           showsFooter: false, onRunInConsole: runInConsole, showsBrowser: $showsBrowser)
@@ -85,6 +92,7 @@ struct ProjectWorkspaceView: View {
                                 AgentChatHeader(session: activeAgentSession)
                             }
                         }
+                        .unavailableWhileDisconnected(isDisconnected)
                     } else if let canvasDiff {
                         PaneBar(showsDivider: true, isTransparent: true) {
                             GitDiffHeaderItems(model: canvasDiff)
@@ -116,13 +124,16 @@ struct ProjectWorkspaceView: View {
                 .ignoresSafeArea(.container, edges: .top)
             },
             sidebar: {
-                switch sidebarPanel {
-                    case .navigation:
-                        NavigationSidebar(session: session, git: git, search: search,
-                                          selectedTab: $selectedTab, hideConsole: $hideConsole)
-                    case .agents:
-                        AgentsSidebar(agent: session.agent) { showingAgentChat = true }
+                Group {
+                    switch sidebarPanel {
+                        case .navigation:
+                            NavigationSidebar(session: session, git: git, search: search,
+                                              selectedTab: $selectedTab, hideConsole: $hideConsole)
+                        case .agents:
+                            AgentsSidebar(agent: session.agent) { showingAgentChat = true }
+                    }
                 }
+                .unavailableWhileDisconnected(isDisconnected)
             },
             inspector: {
                 WorkspaceInspector(
@@ -130,10 +141,12 @@ struct ProjectWorkspaceView: View {
                     selection: $inspectorSelection,
                     onRunSnippet: runInConsole
                 )
+                .unavailableWhileDisconnected(isDisconnected)
             },
             editorToolbar: {
                 ToolbarItem(placement: .navigation) {
                     FileBrowserNavigationControls(tree: session.fileBrowser.tree)
+                        .disabled(isDisconnected)
                 }
                 ToolbarItem(placement: .navigation) {
                     Image("type.n.bash.square.fill")
@@ -143,15 +156,19 @@ struct ProjectWorkspaceView: View {
                         .fontWeight(.black)
                 }
                 .sharedBackgroundVisibility(.hidden)
-                if canvasDiff == nil && !showsBrowser {
+                // Table import and export read and write through the host.
+                if canvasDiff == nil && !showsBrowser && !isDisconnected {
                     CSVToolbarItems(model: session.fileBrowser, session: editorSession)
                 }
                 ToolbarItem(placement: .primaryAction) {
+                    // Disabling the button also disables its ⌘S shortcut.
                     EditorSaveButton(model: session.fileBrowser, session: editorSession)
+                        .disabled(isDisconnected)
                 }
                 if let canvasDiff {
                     ToolbarItem {
                         GitDiffRefreshButton(model: canvasDiff)
+                            .disabled(isDisconnected)
                     }
                 }
             },
@@ -161,6 +178,7 @@ struct ProjectWorkspaceView: View {
                     run: runInConsole,
                     model: session.fileBrowser
                 )
+                .disabled(isDisconnected)
             },
             exportControl: {
                 Button {
@@ -169,6 +187,7 @@ struct ProjectWorkspaceView: View {
                     Label("Source Control", image: "vault.symbols.2")
                 }
                 .help("Source control for this project")
+                .disabled(isDisconnected)
             },
             panel: $sidebarPanel,
             showsInspector: $showsInspector,
@@ -193,15 +212,22 @@ struct ProjectWorkspaceView: View {
             selectedTab = .files
             git = GitWorkspace(directory: session.rootDirectory, remote: session.remoteGit)
         }
-        // A lost SSH connection is reported where the console was.
-        .onChange(of: session.lostConnection != nil) { _, lost in
-            if lost { hideConsole = false }
+        // A lost SSH connection is reported where the console was. Anything
+        // mid-flight against the host is closed rather than left to fail.
+        .onChange(of: isDisconnected) { _, lost in
+            guard lost else { return }
+            hideConsole = false
+            search.cancel()
+            git.showsSheet = false
+            git.isCommitting = false
+            selectedTab = .files
         }
     }
 
     /// Sends a snippet to this project's console, revealing it if it was hidden.
     /// Output lands there and stays there — nothing reads it back.
     private func runInConsole(_ snippet: String) {
+        guard !isDisconnected else { return }
         hideConsole = false
         terminalController.send(snippet)
     }
