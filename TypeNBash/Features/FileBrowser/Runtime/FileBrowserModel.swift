@@ -120,6 +120,9 @@ final class FileBrowserModel {
     
     private(set) var fileSystem: any WorkspaceFileSystem
     private var previewGeneration = 0
+    /// Bumped when a delete, rename or move changes the work tree, which
+    /// Source Control observes to reload its lists.
+    private(set) var workTreeRevision = 0
 
 
     enum FilePreview: Sendable {
@@ -320,7 +323,7 @@ final class FileBrowserModel {
         }
         tree.didRemove(entry.url, key: key)
         // A deleted tracked file shows up in Changes.
-        NotificationCenter.default.post(name: .gitRepositoryDidChange, object: self)
+        workTreeRevision &+= 1
         return nil
     }
 
@@ -376,7 +379,7 @@ final class FileBrowserModel {
         }
         tree.didMove(entry.url, key: key, to: destination)
         // A moved tracked file shows up in Changes.
-        NotificationCenter.default.post(name: .gitRepositoryDidChange, object: self)
+        workTreeRevision &+= 1
         return nil
     }
 

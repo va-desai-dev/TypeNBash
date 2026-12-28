@@ -1,10 +1,11 @@
 import Foundation
 import Observation
 
+/// What the welcome window was asked to do. Every route ends in a project
+/// folder; an SSH connection is only a step on the way to choosing one.
 enum AppStartupModes: String, CaseIterable, Identifiable, Sendable, Hashable {
     case projectNew = "Project Space"
     case projectOpen = "Open Project"
-    case ssh = "SSH"
 
     var id: Self { self }
 }
@@ -48,7 +49,6 @@ final class AppRouter {
     }
     enum Route: String, Hashable, Decodable { case entry, sshSetup, projectSetup, workspace }
     private(set) var route: Route = .entry
-    var startupMode: AppStartupModes = .projectNew
     var startupLocation: StartupLocation = .local {
         didSet {
             guard startupLocation != oldValue else { return }
@@ -72,11 +72,7 @@ final class AppRouter {
 
     func launch(_ mode: AppStartupModes) {
         guard route == .entry, !projects.isBusy else { return }
-        startupMode = mode
         switch mode {
-        case .ssh:
-            startupLocation = .ssh
-            route = .sshSetup
         case .projectNew:
             newProject()
         case .projectOpen:
@@ -107,7 +103,6 @@ final class AppRouter {
     func newProject() {
         guard route == .entry, !projects.isBusy else { return }
         selectedProjectID = nil
-        startupMode = .projectNew
         if startupLocation == .ssh {
             selectedSSHProfileID = selectedSSHProfile?.id ?? profiles.profiles.first?.id
             route = selectedSSHProfile == nil ? .sshSetup : .projectSetup
@@ -116,11 +111,12 @@ final class AppRouter {
             route = .projectSetup
         }
     }
+    /// Connects to a new host, then continues to choosing the project folder
+    /// on it.
     func newSSHConnection() {
         guard route == .entry, !projects.isBusy else { return }
         selectedSSHProfileID = nil
         startupLocation = .ssh
-        startupMode = .ssh
         route = .sshSetup
     }
 
@@ -132,7 +128,9 @@ final class AppRouter {
 
     func setupCompleted() {
         guard route == .sshSetup || route == .projectSetup else { return }
-        if route == .sshSetup, startupMode == .projectNew {
+        // A connection alone isn't a workspace: the window needs a folder on
+        // the host first.
+        if route == .sshSetup {
             if case .ssh(let profile) = session.location { selectedSSHProfileID = profile.id }
             route = .projectSetup
             return

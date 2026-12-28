@@ -19,8 +19,8 @@ def script(file, name):
 helper = script("AppClasses/RemoteSessionControl/SSHRemoteHelper.swift", "static let script")
 scripts = {name: script("AppClasses/RemoteSessionControl/SSHWorkspaceFileSystem.swift", f"static let {name}Script")
            for name in ["list", "read", "write", "createFile", "mkdir", "remove", "move", "find"]}
-scripts["search"] = script("AppClasses/ProjectControl/ProjectSearchFileAccess.swift", "static let remoteScript")
-scripts["editorGitBaseline"] = script("AppClasses/GitControl/RemoteGit+EditorBaseline.swift", "editorBaselineScript")
+scripts["search"] = script("Features/Search/Runtime/ProjectSearchFileAccess.swift", "static let remoteScript")
+scripts["editorGitBaseline"] = script("Features/Git/Remote/RemoteGit+EditorBaseline.swift", "editorBaselineScript")
 # Test-only: echoes its arguments and stdin after a delay, to force reply order.
 scripts["slow"] = "import sys, time\ntime.sleep(float(sys.argv[1]))\nprint(sys.argv[2] + sys.stdin.read())\n"
 

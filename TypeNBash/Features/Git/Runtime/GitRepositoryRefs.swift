@@ -209,6 +209,9 @@ final class GitRefsModel {
     /// Sections and folders start expanded, as in Xcode, so this tracks the
     /// ones the user closed.
     var collapsed: Set<String> = []
+    /// Called after a branch action, so the owning `GitWorkspace` can reload
+    /// what mirrors the repository.
+    @ObservationIgnored var repositoryDidChange: (() -> Void)?
     private let service = SourceControlService()
     private var generation = 0
 
@@ -250,7 +253,7 @@ final class GitRefsModel {
         // everything that mirrors the work tree reloads either way: the
         // editor's gutter, the Changes list and the sidebar footer.
         NotificationCenter.default.post(name: .editorGitBaselineDidChange, object: nil)
-        NotificationCenter.default.post(name: .gitRepositoryDidChange, object: self)
+        repositoryDidChange?()
         files.refresh()
         await files.reloadSelectedFile()
         await refresh()

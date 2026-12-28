@@ -3,10 +3,6 @@ import SwiftGitX
 
 extension Notification.Name {
     static let editorGitBaselineDidChange = Notification.Name("editorGitBaselineDidChange")
-    /// Posted after the app stages, commits, fetches, pushes, switches or
-    /// merges, with the model that did it as the object, so every view of the
-    /// repository — Changes, Repositories, the sidebar footer — reloads.
-    static let gitRepositoryDidChange = Notification.Name("gitRepositoryDidChange")
 }
 
 struct SourceControlChange: Identifiable, Sendable {

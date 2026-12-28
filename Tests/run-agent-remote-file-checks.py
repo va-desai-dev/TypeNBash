@@ -11,7 +11,7 @@ import sys
 import tempfile
 import textwrap
 
-source = pathlib.Path(__file__).resolve().parents[1] / "TypeNBash/AppClasses/AgentsControl/AgentRemoteWorkspaceAccess.swift"
+source = pathlib.Path(__file__).resolve().parents[1] / "TypeNBash/Features/Agents/Runtime/AgentRemoteWorkspaceAccess.swift"
 script = textwrap.dedent(re.search(r'static let remoteScript = #"""(.*?)"""#', source.read_text(), re.S)[1])
 excluded = json.dumps(sorted([".git", ".ssh", ".aws", ".env", ".DS_Store", "node_modules", ".build", "DerivedData"]))
 

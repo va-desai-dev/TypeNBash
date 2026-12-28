@@ -9,7 +9,7 @@ import sys
 import tempfile
 import textwrap
 
-source = pathlib.Path(__file__).resolve().parents[1] / "TypeNBash/AppClasses/ProjectControl/ProjectSearchFileAccess.swift"
+source = pathlib.Path(__file__).resolve().parents[1] / "TypeNBash/Features/Search/Runtime/ProjectSearchFileAccess.swift"
 script = textwrap.dedent(re.search(r'static let remoteScript = #"""(.*?)"""#', source.read_text(), re.S)[1])
 with tempfile.TemporaryDirectory(prefix="centcom-search-files-") as temporary:
     parent = pathlib.Path(temporary)

@@ -354,3 +354,17 @@ struct DynamicLiquidGlassStrip<Content: View>: View {
         .transaction { $0.animation = nil }
     }
 }
+
+/// The editor's status-bar items: caret position, document kind, indentation.
+struct EditorStatusItems: View {
+    let model: FileBrowserModel
+    let session: EditorSession
+
+    var body: some View {
+        Text(session.position)
+        Spacer()
+        EditorDocumentKindLabel(model: model, session: session)
+        Spacer()
+        EditorIndentationLabel()
+    }
+}

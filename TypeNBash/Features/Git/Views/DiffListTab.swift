@@ -39,19 +39,9 @@ struct GitDiffFileList: View {
     let model: GitDiffModel
     @State private var highlightedFile: String?
     let selection: DiffListTab
-    /// Held here rather than in the Repositories list, which is rebuilt on
-    /// every tab switch, so expansion and selection survive the trip.
-    @State private var refs: GitRefsModel
-
-    init(
-        model: GitDiffModel,
-        files: FileBrowserModel,
-        selection: DiffListTab
-    ) {
-        self.model = model
-        _refs = State(initialValue: GitRefsModel(directory: model.directory, remote: model.remote, files: files))
-        self.selection = selection
-    }
+    /// Owned by `GitWorkspace` rather than the Repositories list, which is
+    /// rebuilt on every tab switch, so expansion and selection survive the trip.
+    let refs: GitRefsModel
 
     var body: some View {
         Group {
@@ -60,10 +50,6 @@ struct GitDiffFileList: View {
             } else if selection == .repos {
                 RepoDisclosureList(model: refs)
             }
-        }
-        // Staging, commits, switches and merges all change what differs from HEAD.
-        .onReceive(NotificationCenter.default.publisher(for: .gitRepositoryDidChange)) { _ in
-            Task { await model.refresh() }
         }
     }
 
@@ -173,13 +159,8 @@ struct RepoDisclosureList: View {
             Text(model.notice?.message ?? "")
         }
         // Each visit reloads, which picks up fetches and checkouts made in
-        // the console. Fetches, pushes and commits made in the app reload it
-        // in place; its own actions already reload it.
+        // the console. Changes made in the app reload it through `GitWorkspace`.
         .task { await model.refresh() }
-        .onReceive(NotificationCenter.default.publisher(for: .gitRepositoryDidChange)) { note in
-            guard note.object as AnyObject? !== model else { return }
-            Task { await model.refresh() }
-        }
     }
 
     /// Switching runs at once, since a safe checkout refuses to overwrite

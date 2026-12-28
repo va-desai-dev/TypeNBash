@@ -65,7 +65,7 @@ import TextFind
     }
 
     func reveal() {
-        guard session.mode == .project else { return }
+        guard session.hasProject else { return }
         showsSearch = true
         focusRequest += 1
     }
@@ -106,7 +106,7 @@ import TextFind
         skipped = 0
         limited = false
         message = nil
-        guard session.mode == .project, !query.isEmpty else { return }
+        guard session.hasProject, !query.isEmpty else { return }
         let request = generation
         let backendGeneration = session.terminalGeneration
         let search = ProjectSearchRequest(root: session.rootDirectory, fileSystem: session.fileSystem,
@@ -140,7 +140,7 @@ import TextFind
         navigationGeneration += 1
         let navigation = navigationGeneration
         let browser = session.fileBrowser
-        guard !isReplacing, session.mode == .project, !browser.isSaving else { return false }
+        guard !isReplacing, session.hasProject, !browser.isSaving else { return false }
         if editor.hasPendingCSVEdit || (browser.hasUnsavedChanges && browser.selectedFile != result.url) {
             message = "Save the current document before opening a result in another file."
             return false
@@ -155,7 +155,7 @@ import TextFind
                 guard let decoded = String(data: data, encoding: .utf8) else { return false }
                 text = decoded
             }
-            guard navigation == navigationGeneration, session.mode == .project, session.rootDirectory == root,
+            guard navigation == navigationGeneration, session.hasProject, session.rootDirectory == root,
                   session.terminalGeneration == backendGeneration, browser.selectedFile == selectedFile,
                   browser.searchText == currentText else { return false }
             guard text.utf8.elementsEqual(result.text.utf8) else {
@@ -189,7 +189,7 @@ import TextFind
     }
 
     func apply(_ review: ProjectReplacementReview) async {
-        guard !isReplacing, session.mode == .project else { return }
+        guard !isReplacing, session.hasProject else { return }
         self.review = nil
         isReplacing = true
         let root = session.rootDirectory, backendGeneration = session.terminalGeneration
@@ -197,7 +197,7 @@ import TextFind
         var changed = 0
         var failures: [String] = []
         for replacement in review.replacements {
-            guard session.mode == .project, session.rootDirectory == root,
+            guard session.hasProject, session.rootDirectory == root,
                   session.terminalGeneration == backendGeneration, !Task.isCancelled else { break }
             let file = replacement.file
             do {

@@ -436,7 +436,7 @@ python3 Tests/run-runtime-checks.py /tmp/centcom-browser-build \
   /path/to/SourcePackages AppRouterIntegrationChecks.swift
 ```
 
-Exercises local launch, inline-setup cancellation and completion, saved-project
+Exercises the project-only welcome flow (SSH setup always continues to choosing a folder), inline-setup cancellation and completion, saved-project
 session handoff, failed-open retention, cancellation before activation, and
 independent workspace-window ownership. Uses
 temporary folders and an isolated preferences domain, with no live SSH host.

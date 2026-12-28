@@ -133,7 +133,7 @@ struct StartupDashboardView: View {
                         ContentUnavailableView(
                             router.startupLocation == .local ? "No Local Projects" : "No SSH Projects",
                             systemImage: "folder",
-                            description: Text("Create a project, or open Home to work without one.")
+                            description: Text("Create a project to open a folder as a workspace.")
                         )
                     }
                 }

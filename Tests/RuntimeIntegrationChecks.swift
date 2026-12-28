@@ -24,20 +24,21 @@ struct RuntimeIntegrationChecks {
         let session = WindowSession(localRoot: root)
         let generation = session.terminalGeneration
         session.terminalReported(host: "host.example", directory: child, generation: generation)
-        check(session.fileBrowser.tree.directory.path == child.path, "Directory reports follow the active filesystem")
+        check(session.consoleDirectory?.path == child.path, "Directory reports are recorded")
+        check(session.fileBrowser.tree.directory.path == root.path, "Directory reports never move the navigator")
         session.fileBrowser.newFile()
         session.fileBrowser.updatePreviewText("keep this draft")
         session.terminalReported(host: "HOST.EXAMPLE.", directory: child, generation: generation)
         check(session.fileBrowser.hasUnsavedChanges && session.fileBrowser.isUntitled,
               "Repeated prompts preserve unsaved preview state")
         session.terminalReported(host: "host.other", directory: root, generation: generation)
-        check(session.fileBrowser.tree.directory.path == child.path, "Different hosts with the same first label cannot switch workspaces")
-        session.disconnectToLocal()
-        check(session.rootDirectory.path == child.path, "Disconnect restores the last local terminal directory")
+        check(session.consoleDirectory?.path == child.path, "Different hosts with the same first label are ignored")
+        session.disconnectToLocal(rootDirectory: child)
+        check(session.rootDirectory.path == child.path, "An explicit local root replaces the workspace")
         let replacement = session.terminalGeneration
         session.terminalReported(host: "old", directory: root, generation: generation)
         session.handleTerminalExit(generation: generation)
-        check(session.terminalGeneration == replacement && session.fileBrowser.tree.directory.path == child.path,
+        check(session.terminalGeneration == replacement && session.consoleDirectory?.path == child.path,
               "Stale directory and exit callbacks cannot mutate the replacement session")
         await session.connect(to: SSHConnectionProfile(name: "invalid", host: ""))
         check(session.location == .local && session.terminalGeneration == replacement,

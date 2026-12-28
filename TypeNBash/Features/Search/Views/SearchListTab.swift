@@ -75,3 +75,29 @@ struct ProjectSearchFileRow: View {
         }
     }
 }
+
+//MARK: Lifecycle
+/// Keeps project search in step with the window: publishes it to menu
+/// commands, re-runs it when the open buffer changes, and cancels it when
+/// the project closes. ⇧⌘F and the file browser's Find button call
+/// `onFocusRequest`, which brings the Find tab forward.
+private struct ProjectSearchLifecycle: ViewModifier {
+    let search: ProjectSearchModel
+    let buffer: String?
+    let onFocusRequest: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: search.focusRequest) { onFocusRequest() }
+            .onChange(of: buffer) { search.bufferDidChange() }
+            .focusedSceneValue(\.projectSearch, search)
+            .onDisappear { search.cancel() }
+    }
+}
+
+extension View {
+    func projectSearchLifecycle(_ search: ProjectSearchModel, buffer: String?,
+                                onFocusRequest: @escaping () -> Void) -> some View {
+        modifier(ProjectSearchLifecycle(search: search, buffer: buffer, onFocusRequest: onFocusRequest))
+    }
+}

@@ -20,29 +20,24 @@ struct AppRouterIntegrationChecks {
         let local = makeRouter()
         precondition(local.route == .entry)
         precondition(local.startupLocation == .local)
-        local.openHome()
-        precondition(local.route == .workspace && local.session.location == .local)
         local.close()
 
         let emptySSH = makeRouter()
         emptySSH.startupLocation = .ssh
         emptySSH.newProject()
-        precondition(emptySSH.route == .sshSetup && emptySSH.startupMode == .projectNew,
+        precondition(emptySSH.route == .sshSetup,
                      "SSH project creation without saved hosts starts connection setup")
         emptySSH.setupCompleted()
         precondition(emptySSH.route == .projectSetup, "Connecting for a new project continues to project setup")
         emptySSH.cancelSetup()
         precondition(emptySSH.route == .entry && emptySSH.startupLocation == .ssh)
-        emptySSH.openHome()
-        precondition(emptySSH.route == .sshSetup && emptySSH.startupMode == .ssh)
-        emptySSH.cancelSetup()
         emptySSH.close()
 
-        for mode in [AppStartupModes.projectNew, .projectOpen] {
+        for mode in AppStartupModes.allCases {
             let router = makeRouter()
             router.launch(mode)
             precondition(router.route == .projectSetup)
-            router.launch(.free)
+            router.launch(.projectOpen)
             precondition(router.route == .projectSetup, "Setup cannot be bypassed while presented")
             router.cancelSetup()
             precondition(router.route == .entry, "Cancellation must retain welcome screen")
@@ -53,12 +48,11 @@ struct AppRouterIntegrationChecks {
         }
 
         let ssh = makeRouter()
-        ssh.startupMode = .ssh
         ssh.newSSHConnection()
-        precondition(ssh.route == .sshSetup)
+        precondition(ssh.route == .sshSetup && ssh.startupLocation == .ssh)
         precondition(ssh.selectedSSHProfile == nil)
         ssh.cancelSetup()
-        precondition(ssh.route == .entry && ssh.startupMode == .ssh)
+        precondition(ssh.route == .entry)
         let profile = SSHConnectionProfile(name: "Fixture", host: "fixture.invalid")
         ssh.profiles.save(profile, password: nil)
         let localRecent = Project(name: "Local Recent", directoryPath: root.appendingPathComponent("recent").path)
@@ -77,16 +71,10 @@ struct AppRouterIntegrationChecks {
         precondition(ssh.route == .projectSetup && ssh.selectedSSHProfile?.id == profile.id,
                      "SSH New Project preselects a saved host")
         ssh.cancelSetup()
-        ssh.openHome()
-        precondition(ssh.route == .sshSetup && ssh.selectedSSHProfile?.id == profile.id,
-                     "SSH Open Home offers a saved host")
-        ssh.cancelSetup()
-        ssh.selectedSSHProfileID = profile.id
-        ssh.launch(.ssh)
-        precondition(ssh.route == .sshSetup && ssh.selectedSSHProfile?.id == profile.id)
-        ssh.cancelSetup()
         ssh.newSSHConnection()
         precondition(ssh.selectedSSHProfileID == nil)
+        ssh.setupCompleted()
+        precondition(ssh.route == .projectSetup, "A new connection continues to choosing a folder, never a bare host")
         ssh.setupCompleted()
         precondition(ssh.route == .workspace)
         ssh.close()
@@ -109,8 +97,8 @@ struct AppRouterIntegrationChecks {
         await finish(failed)
         precondition(failed.route == .entry && failed.projects.error != nil)
         precondition(failed.session.activeProject == nil)
-        failed.launch(.free)
-        precondition(failed.route == .workspace)
+        failed.launch(.projectNew)
+        precondition(failed.route == .projectSetup, "A failed open can still start a new project")
         failed.close()
 
         let cancelled = makeRouter()
@@ -122,11 +110,11 @@ struct AppRouterIntegrationChecks {
         cancelled.close()
         let windows = WorkspaceWindows()
         let first = makeRouter()
-        first.launch(.free)
+        first.launch(.projectNew)
         let firstGeneration = first.session.terminalGeneration
         let firstID = windows.insert(first)
         let second = makeRouter()
-        second.launch(.free)
+        second.launch(.projectNew)
         let secondGeneration = second.session.terminalGeneration
         let secondID = windows.insert(second)
         precondition(firstID != secondID && windows.sessions.count == 2)

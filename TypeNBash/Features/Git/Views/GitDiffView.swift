@@ -225,3 +225,29 @@ struct GitDiffScopePicker: View {
     }
 }
 
+
+//MARK: Canvas bar items
+/// The comparison's header: totals on the left, the scope picker centred.
+struct GitDiffHeaderItems: View {
+    let model: GitDiffModel
+
+    var body: some View {
+        GitDiffStatsLabel(model: model)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        GitDiffScopePicker(model: model)
+            .frame(maxWidth: .infinity, alignment: .center)
+        Spacer()
+            .frame(maxWidth: .infinity)
+    }
+}
+
+/// The comparison's status-bar items.
+struct GitDiffStatusItems: View {
+    let model: GitDiffModel
+
+    var body: some View {
+        GitDiffStatusLabel(model: model)
+        Spacer()
+        Text("Read-only · − Removed / + Added")
+    }
+}

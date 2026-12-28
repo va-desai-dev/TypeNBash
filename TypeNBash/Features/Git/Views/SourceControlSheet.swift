@@ -2,12 +2,9 @@ import SwiftUI
 
 struct SourceControlView: View {
     @Environment(\.dismiss) private var dismiss
-    @State private var model: SourceControlModel
-
-    init(directory: URL, remote: RemoteGit? = nil) {
-        _model = State(initialValue: SourceControlModel(directory: directory, remote: remote))
-    }
-
+    /// The project's shared status model, so the footer and the sheet never
+    /// disagree about the repository.
+    @Bindable var model: SourceControlModel
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -138,5 +135,42 @@ struct SourceControlView: View {
         .background(AppTheme.shared.windowBackground)
         .interactiveDismissDisabled(model.isBusy || model.account.isBusy)
         .task { await model.run(.refresh) }
+    }
+}
+
+//MARK: Presentation
+/// Everything `GitWorkspace` presents over the project window: the footer's
+/// quick-commit alert, its result notice and the Source Control sheet.
+private struct GitPresentation: ViewModifier {
+    @Bindable var git: GitWorkspace
+
+    func body(content: Content) -> some View {
+        @Bindable var status = git.status
+        content
+            .alert("Commit Staged Changes", isPresented: $git.isCommitting) {
+                TextField("Commit message", text: $status.commitMessage)
+                Button("Commit") { git.perform { await $0.run(.commit($0.commitMessage)) } }
+                    .disabled(!status.canCommit)
+                Button("Cancel", role: .cancel) { }
+            } message: {
+                let staged = status.snapshot?.changes.filter(\.staged).count ?? 0
+                Text("\(staged) staged \(staged == 1 ? "file" : "files") on “\(status.snapshot?.branch ?? "")”. The commit is saved locally until you push.")
+            }
+            .alert(git.notice?.title ?? "", isPresented: Binding(
+                get: { git.notice != nil }, set: { if !$0 { git.notice = nil } }
+            )) {
+                Button("OK", role: .cancel) { }
+            } message: {
+                Text(git.notice?.message ?? "")
+            }
+            .sheet(isPresented: $git.showsSheet) {
+                SourceControlView(model: status)
+            }
+    }
+}
+
+extension View {
+    func gitPresentation(_ git: GitWorkspace) -> some View {
+        modifier(GitPresentation(git: git))
     }
 }

@@ -1,22 +1,6 @@
 import Foundation
 import Observation
 
-/// What a window is currently hosting, as opposed to `AppStartupModes`, which
-/// is the launch *intent* chosen in the welcome window and collapses
-/// `.projectNew` and `.projectOpen` onto the same outcome. This is the outcome,
-/// and it is derived rather than stored so it follows a dropped SSH connection
-/// or a closed project instead of going stale.
-enum WorkspaceMode: String, CaseIterable, Identifiable, Hashable, Sendable {
-    /// Free roaming on this Mac: no project root and no host.
-    case home = "Home"
-    /// Scoped to a project root, local or remote.
-    case project = "Project"
-    /// Connected to an SSH host without a project scope.
-    case remote = "SSH"
-
-    var id: Self { self }
-}
-
 @MainActor
 @Observable
 final class WindowSession {
@@ -25,6 +9,10 @@ final class WindowSession {
         case connecting(SSHConnectionProfile)
         case remote(SSHConnectionProfile)
         case failed(SSHConnectionProfile, String)
+        /// An SSH project's shell exited or its connection dropped. The project
+        /// stays open, so the window can reconnect to the same folder; the
+        /// message is the last reconnection failure, if any.
+        case disconnected(SSHConnectionProfile, String?)
     }
 
     private(set) var state: State
@@ -57,13 +45,28 @@ final class WindowSession {
             // Projects are always adopted before they become active, so the
             // backend here already works in the project's root.
             guard activeProject?.id != oldValue?.id || agent?.workingDirectory != rootDirectory else { return }
-            agent?.stop()
-            agent = activeProject.map { project in
-                AgentSession(workingDirectory: rootDirectory,
-                    workspaceID: project.id.uuidString + ":" + rootDirectory.path,
-                    isLocal: location == .local, remoteFileSystem: fileSystem as? SSHWorkspaceFileSystem,
-                    folderGrant: folderGrant)
-            }
+            restartAgent()
+        }
+    }
+
+    /// Replaces the project's agent so it works through the current backend.
+    private func restartAgent() {
+        agent?.stop()
+        agent = activeProject.map { project in
+            AgentSession(workingDirectory: rootDirectory,
+                workspaceID: project.id.uuidString + ":" + rootDirectory.path,
+                isLocal: location == .local, remoteFileSystem: fileSystem as? SSHWorkspaceFileSystem,
+                folderGrant: folderGrant)
+        }
+    }
+
+    /// The host an open SSH project has lost, while it's disconnected or
+    /// reconnecting. Nil while connected, and for local projects.
+    var lostConnection: SSHConnectionProfile? {
+        guard activeProject != nil else { return nil }
+        switch state {
+        case .disconnected(let profile, _), .connecting(let profile): return profile
+        case .local, .remote, .failed: return nil
         }
     }
 
@@ -77,16 +80,13 @@ final class WindowSession {
     }
 
     /// The coding agent attributed to the open project, working in its root.
-    /// Nil outside project mode; replaced whenever the project or root changes.
+    /// Nil until a project opens; replaced whenever the project or root changes.
     private(set) var agent: AgentSession?
 
 
-    /// A project outranks where it lives, so a project opened over SSH is
-    /// still `.project`; `.remote` means a host with no project scope.
-    var mode: WorkspaceMode {
-        if activeProject != nil { return .project }
-        return location == .local ? .home : .remote
-    }
+    /// Whether a project folder is open. A workspace window always has one;
+    /// it is briefly false while a window is being set up or torn down.
+    var hasProject: Bool { activeProject != nil }
 
     /// The active workspace's filesystem, so analysis and export read and write
     /// through the same backend the browser and project files use.
@@ -339,24 +339,16 @@ final class WindowSession {
         }
         // Recorded so an action that depends on where the console is — running a
         // script whose data paths are project-relative — can tell whether it
-        // needs to move it. Recording is not following: the navigator below
-        // still ignores this in project mode.
+        // needs to move it. Recording is not following: the navigator is
+        // scoped to the project folder and never tracks the shell's directory,
+        // which would discard the selected file and draft.
         consoleDirectory = directory
         fileBrowser.refreshEditorGitBaseline()
-
-        // The project navigator and editor are independent of the console's PWD.
-        // Following shell reports here would discard the selected file and draft.
-        guard activeProject == nil else { return }
-
-        if location == .local { localDirectory = directory }
-        // Every prompt reports PWD. Reopening the same folder would erase an
-        // editor selection or unsaved buffer after each terminal command.
-        guard fileBrowser.tree.directory.standardizedFileURL != directory.standardizedFileURL else { return }
-        fileBrowser.tree.navigate(to: directory)
     }
 
-    /// A managed SSH shell owns the window's remote lifetime. `exit`, Ctrl-D,
-    /// or a lost connection all return to the previous local directory.
+    /// A local project's console restarts in place. An SSH project's shell owns
+    /// its connection: `exit`, Ctrl-D or a dropped link closes the connection
+    /// but keeps the project open, so the window can offer to reconnect.
     func handleTerminalExit(generation: Int) {
         guard generation == terminalGeneration else { return }
         let now = Date()
@@ -368,8 +360,47 @@ final class WindowSession {
             // and discards the project's open file or unsaved draft.
             terminalGeneration &+= 1
             terminalHost = nil
+        } else if activeProject != nil, case .ssh(let profile) = location {
+            transitionGeneration &+= 1
+            agent?.stop()
+            backend.disconnect()
+            state = .disconnected(profile, nil)
         } else {
             disconnectToLocal()
+        }
+    }
+
+    /// Opens a fresh connection to a disconnected SSH project's host and
+    /// re-adopts the same folder. The project, its open file and any unsaved
+    /// draft stay put; the console, Git and the agent start over on the new
+    /// connection. On failure the window stays disconnected with the reason.
+    @discardableResult
+    func reconnect(authentication: SSHAuthentication) async -> Bool {
+        guard case .disconnected(let profile, _) = state, let project = activeProject else { return false }
+        transitionGeneration &+= 1
+        let generation = transitionGeneration
+        state = .connecting(profile)
+        var hostProfile = profile
+        hostProfile.remoteRoot = nil
+        let remote = SSHWorkspaceBackend(profile: hostProfile, authentication: authentication)
+        do {
+            try await remote.connect()
+            let root = URL(fileURLWithPath: project.directoryPath)
+            // The folder may have been moved or removed while disconnected.
+            _ = try await remote.fileSystem.contentsOfDirectory(at: root, includingHiddenFiles: false)
+            guard generation == transitionGeneration else {
+                remote.disconnect()
+                return false
+            }
+            try openRemoteProject(project, backend: remote, root: root)
+            restartAgent()
+            return true
+        } catch {
+            remote.disconnect()
+            if generation == transitionGeneration {
+                state = .disconnected(profile, error is CancellationError ? nil : error.localizedDescription)
+            }
+            return false
         }
     }
 

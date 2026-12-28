@@ -19,6 +19,9 @@ final class SourceControlModel {
     var selectedRemote = ""
     var identityDraft = SourceControlIdentity()
     var rememberIdentity = false
+    /// Called after an action that may have changed the repository, so the
+    /// owning `GitWorkspace` can reload what mirrors it.
+    @ObservationIgnored var repositoryDidChange: (() -> Void)?
     private(set) var isEditingIdentity = false
     var effectiveIdentity: SourceControlIdentity? {
         snapshot?.identity?.fillingMissingValues(from: identitySettings.identity)
@@ -130,7 +133,7 @@ final class SourceControlModel {
         }
         // Posted whether or not it succeeded, for the same reason.
         if case .refresh = action { return }
-        NotificationCenter.default.post(name: .gitRepositoryDidChange, object: self)
+        repositoryDidChange?()
     }
 
     private func report(_ error: Error) {

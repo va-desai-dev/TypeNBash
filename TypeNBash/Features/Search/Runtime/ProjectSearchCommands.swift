@@ -7,7 +7,7 @@ struct ProjectCommands: Commands {
         CommandGroup(replacing: .toolbar) {
             Button("Find Items") { projSearch?.reveal() }
                 .keyboardShortcut("f", modifiers: [.command, .shift])
-                .disabled(projSearch?.session.mode != .project)
+                .disabled(projSearch?.session.hasProject != true)
         }
     }
 }
