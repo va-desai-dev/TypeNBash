@@ -495,21 +495,18 @@ the terminal/editor picker. For performance comparisons, capture the same resize
 sequence in Instruments before and after; these checks validate lifecycle and
 geometry, not frame timing or peak memory.
 
-# Portable project definitions
+# Project folders
 
 ```sh
 python3 Tests/run-runtime-checks.py /tmp/centcom-browser-build \
-  /path/to/SourcePackages ProjectManifestIntegrationChecks.swift
+  /path/to/SourcePackages ProjectFolderIntegrationChecks.swift
 ```
 
-Checks new directory creation, initializing existing folders, ordinary folders
-remaining unmodified, refusing collisions and definition overwrites, copying and
-reopening definitions at a new location, version/JSON/path validation, output
-folder preparation, symlink boundary checks, and recent-list persistence. Fixtures
-and preferences are isolated. Live SSH creation still requires a reachable host;
-the SSH exclusive-create script can be exercised locally without credentials.
-
-The format and output contract are documented in `PROJECTS.md`.
+Checks folder creation, invalid names, collisions, display names, saved project
+identity, compatibility with old preferences, and preservation of existing
+files. The checks use temporary directories and isolated preferences.
+Run `python3 Tests/run-ssh-helper-checks.py` for local coverage of the remote
+filesystem operations. End-to-end SSH creation requires a reachable host.
 
 CSV integration checks also exercise grid snapshots: committing pending cell
 edits, all versus filtered/sorted rows, stable source-row indices, snapshot

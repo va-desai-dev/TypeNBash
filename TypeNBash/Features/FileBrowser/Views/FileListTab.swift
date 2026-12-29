@@ -7,6 +7,88 @@ extension UTType {
     /// other apps never land as moves.
     nonisolated static let fileTreeItem = UTType(exportedAs: "VD.TypeNBash.file-tree-item")
 }
+extension NSPasteboard.PasteboardType {
+    static let fileTreeDragItem = NSPasteboard.PasteboardType(UTType.fileTreeItem.identifier)
+}
+
+struct FileBrowserOutlineView: NSViewRepresentable {
+    @Bindable var tree: FileTreeModel
+    let isLocal: Bool
+    /// Names the delete command: to the Trash locally, permanent over SSH.
+    let deletionIsRecoverable: Bool
+    let onOpen: (WorkspaceFileEntry) -> Void
+    let onOpenInTerminal: (WorkspaceFileEntry) -> Void
+    /// Asks for a new name; the caller prompts for it.
+    let onRename: (WorkspaceFileEntry) -> Void
+    /// Asks to delete; the caller confirms first.
+    let onDelete: (WorkspaceFileEntry) -> Void
+    /// Moves dragged rows into a folder.
+    let onDropItems: ([FileTreeDragItem], URL) -> Bool
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(parent: self)
+    }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scrollView = NSScrollView()
+        scrollView.drawsBackground = true
+        scrollView.hasVerticalScroller = true
+        scrollView.hasHorizontalScroller = false
+        scrollView.autohidesScrollers = true
+        scrollView.backgroundColor = NSColor(AppTheme.shared.sidePaneBackground)
+        scrollView.borderType = .noBorder
+
+        let outlineView = FileTreeOutlineView()
+        outlineView.headerView = nil
+        outlineView.style = .sourceList
+        // Setting the style installs its own background color.
+        outlineView.backgroundColor = .clear
+        outlineView.floatsGroupRows = false
+        outlineView.indentationPerLevel = 14
+        outlineView.rowSizeStyle = .custom
+        outlineView.rowHeight = 32
+        outlineView.intercellSpacing = NSSize(width: 0, height: 2)
+        outlineView.selectionHighlightStyle = .regular
+        outlineView.allowsMultipleSelection = false
+        outlineView.autosaveExpandedItems = false
+        outlineView.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
+
+        let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("MainColumn"))
+        column.resizingMask = .autoresizingMask
+        outlineView.addTableColumn(column)
+        outlineView.outlineTableColumn = column
+
+        outlineView.delegate = context.coordinator
+        outlineView.dataSource = context.coordinator
+        outlineView.target = context.coordinator
+        outlineView.doubleAction = #selector(Coordinator.handleDoubleClick(_:))
+
+        // NSView's own menu(for:) shows this on right-click and highlights
+        // the clicked row; the coordinator fills it in for that row.
+        let menu = NSMenu()
+        menu.delegate = context.coordinator
+        outlineView.menu = menu
+
+        let coordinator = context.coordinator
+        outlineView.onOpenSelection = { [weak coordinator] in coordinator?.openSelection() ?? false }
+        outlineView.onDeleteSelection = { [weak coordinator] in coordinator?.deleteSelection() ?? false }
+
+        outlineView.registerForDraggedTypes([.fileTreeDragItem])
+        outlineView.setDraggingSourceOperationMask(.move, forLocal: true)
+
+        scrollView.documentView = outlineView
+        outlineView.sizeLastColumnToFit()
+        coordinator.outlineView = outlineView
+        coordinator.apply(tree)
+        return scrollView
+    }
+
+    func updateNSView(_ scrollView: NSScrollView, context: Context) {
+        context.coordinator.parent = self
+        context.coordinator.apply(tree)
+    }
+}
+
 
 /// A row being dragged within a file tree. `source` is the tree it came
 /// from, so a drop into another window's tree — whose paths may be another
@@ -141,6 +223,8 @@ struct FileBrowserView: View {
             },
             onDelete: { pendingDeletion = $0 }
         )
+        // The clip view insets the first and last rows for the native accessories.
+        .ignoresSafeArea(.container, edges: .vertical)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
         .overlay { listOverlay }
         // Always confirmed, even for the Trash: a folder takes everything in it.
@@ -182,15 +266,15 @@ struct FileBrowserView: View {
     private var deletionTitle: String {
         guard let entry = pendingDeletion else { return "" }
         return model.deletionIsRecoverable
-            ? "Move “\(entry.label)” to the Trash?"
-            : "Permanently delete “\(entry.label)”?"
+        ? "Move “\(entry.label)” to the Trash?"
+        : "Permanently delete “\(entry.label)”?"
     }
 
     private func deletionMessage(for entry: WorkspaceFileEntry) -> String {
         let what = entry.isDirectory ? "This folder and everything in it" : "This file"
         var message = model.deletionIsRecoverable
-            ? "\(what) can be restored from the Trash."
-            : "\(what) will be deleted from the remote host. This can’t be undone."
+        ? "\(what) can be restored from the Trash."
+        : "\(what) will be deleted from the remote host. This can’t be undone."
         if model.deletionDiscardsEdits(entry.url) {
             message += " The open file’s unsaved edits will be lost."
         }
@@ -250,11 +334,12 @@ struct FileListRow<Tag: Hashable, LeadingItem: View, TrailingItem: View>: View {
             FileTypeIconView(icon: icon, symbolStyle: style, renderingMode: selectionRender)
             Text(filename)
                 .lineLimit(1)
+                .foregroundStyle(AppTheme.shared.foreground)
                 .truncationMode(.tail)
             Spacer()
             trailingItem
         }
-        .frame(height: 20)
+        .frame(height: 24)
         .contentShape(Rectangle())
         .tag(tag)
     }
@@ -283,102 +368,16 @@ struct FileBrowserList: View {
     @State private var autoscrollTask: Task<Void, Never>?
 
     var body: some View {
-        List(selection: $tree.selectedID) {
-            ForEach(tree.rows) { row in
-                let entry = row.entry
-                FileListRow(
-                    filename: entry.label,
-                    icon: entry.icon,
-                    style: Color.foreground,
-                    selectionRender: tree.selectedID == row.id ? .template : .original,
-                    tag: row.id,
-                    leadingItem: {
-                        if tree.layout == .tree { disclosure(for: row) }
-                    },
-                    trailingItem: { status(of: row) }
-                )
-                .padding(.leading, CGFloat(row.depth) * 14)
-                .draggable(FileTreeDragItem(source: tree.dragSourceID, path: entry.url.path,
-                                            isDirectory: entry.isDirectory)) {
-                    Label(entry.label, systemImage: entry.isDirectory ? "folder" : "doc")
-                }
-                // A folder takes the drop; a file passes it to the folder it's in.
-                .dropDestination(for: FileTreeDragItem.self) { items, _ in
-                    drop(items, into: entry.isDirectory ? entry.url : entry.url.deletingLastPathComponent())
-                } isTargeted: { isOver in
-                    target(row.id, isOver)
-                }
-                .onTapGesture(count: 1) {
-                    tree.selectedID = row.id
-                }
-                .onTapGesture(count: 2) {
-                    onOpen(entry)
-                }
-                .listRowBackground(
-                    dropTarget == row.id ? Color(NSColor.controlAccentColor).opacity(0.38) : Color.clear
-                )
-                .contextMenu {
-                    if isLocal && !entry.isDirectory {
-                        Button("Open in Default App", systemImage: "arrow.up.forward.app") {
-                            NSWorkspace.shared.open(entry.url)
-                        }
-                    }
-                    if entry.isDirectory {
-                        if tree.layout == .tree {
-                            Button("Open as Root", systemImage: "folder") {
-                                tree.navigate(to: entry.url)
-                            }
-                        }
-                        Button(entry.isDirectory ? "Open in Terminal" : "Open Folder in Terminal",
-                               systemImage: "terminal") {
-                            onOpenInTerminal(entry)
-                        }
-                    }
-                    Divider()
-                    Button("Copy Path", systemImage: "document.on.document") {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(entry.url.path, forType: .string)
-                    }
-                    if isLocal {
-                        Button("Reveal in Finder", systemImage: "folder") {
-                            NSWorkspace.shared.activateFileViewerSelecting([entry.url])
-                        }
-                    }
-                    Divider()
-                    Button("Rename…", systemImage: "pencil") {
-                        onRename(entry)
-                    }
-                    Button(deletionIsRecoverable ? "Move to Trash…" : "Delete Permanently…",
-                           systemImage: "trash", role: .destructive) {
-                        onDelete(entry)
-                    }
-                }
-            }
-        }
-        .scrollContentBackground(.hidden)
-        .listStyle(.sidebar)
-        .background(ScrollViewLocator { scrollView.view = $0 })
-        
-        // Empty space below the rows is the folder being browsed.
-        .dropDestination(for: FileTreeDragItem.self) { items, _ in
-            drop(items, into: tree.directory)
-        } isTargeted: { isOver in
-            target(FileTreeModel.key(tree.directory), isOver)
-        }
-        .onDisappear { autoscrollTask?.cancel() }
-        .onKeyPress(.return) {
-            guard let entry = tree.selectedRow?.entry else { return .ignored }
-            onOpen(entry)
-            return .handled
-        }
-        .onKeyPress(.rightArrow) { tree.expandSelection() ? .handled : .ignored }
-        .onKeyPress(.leftArrow) { tree.collapseSelection() ? .handled : .ignored }
-        // ⌘⌫, as in Finder; it still asks first.
-        .onKeyPress(keys: [.delete]) { press in
-            guard press.modifiers == .command, let entry = tree.selectedRow?.entry else { return .ignored }
-            onDelete(entry)
-            return .handled
-        }
+        FileBrowserOutlineView(
+            tree: tree,
+            isLocal: isLocal,
+            deletionIsRecoverable: deletionIsRecoverable,
+            onOpen: onOpen,
+            onOpenInTerminal: onOpenInTerminal,
+            onRename: onRename,
+            onDelete: onDelete,
+            onDropItems: drop
+        )
     }
 
     /// Only drags from this tree count; each item moves on its own.
@@ -388,82 +387,581 @@ struct FileBrowserList: View {
         for item in mine { onMove(item.entry, folder) }
         return !mine.isEmpty
     }
+}
 
-    /// Highlights what a drag is over. The first drag over the list starts
-    /// auto-scroll, which runs until the mouse button comes up.
-    private func target(_ id: String, _ isOver: Bool) {
-        if isOver {
-            dropTarget = id
-            startAutoscroll()
-        } else if dropTarget == id {
-            dropTarget = nil
+//MARK: Native outline: nodes, cells, coordinator
+
+/// `NSOutlineView` with the two keys the tree adds: Return opens, ⌘⌫ deletes
+/// (it still asks first). Arrows, type-select and the rest stay native.
+final class FileTreeOutlineView: NSOutlineView {
+    var onOpenSelection: (() -> Bool)?
+    var onDeleteSelection: (() -> Bool)?
+
+    override func keyDown(with event: NSEvent) {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        switch event.keyCode {
+            case 36, 76: // Return, keypad Enter
+                if onOpenSelection?() == true { return }
+            case 51 where flags == .command: // ⌘⌫
+                if onDeleteSelection?() == true { return }
+            default:
+                break
+        }
+        super.keyDown(with: event)
+    }
+}
+
+/// One row's view: icon, name, and a trailing status. Plain AppKit, so a
+/// scroll only re-points labels at new rows rather than laying out SwiftUI.
+final class FileTreeCellView: NSTableCellView {
+    static let identifier = NSUserInterfaceItemIdentifier("FileTreeCell")
+
+    private let iconView = NSImageView()
+    private let nameField = NSTextField(labelWithString: "")
+    private let spinner = NSProgressIndicator()
+    private let accessory = NSImageView()
+    private var icon: FileTypeIcon?
+    private let iconSize: CGFloat = 16
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        identifier = Self.identifier
+
+        iconView.imageScaling = .scaleProportionallyDown
+        iconView.setContentHuggingPriority(.required, for: .horizontal)
+
+        nameField.lineBreakMode = .byTruncatingTail
+        nameField.font = .preferredFont(forTextStyle: .body)
+
+        nameField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        nameField.setContentHuggingPriority(.defaultLow, for: .horizontal)
+
+        spinner.style = .spinning
+        spinner.controlSize = .mini
+        spinner.isDisplayedWhenStopped = false
+
+        accessory.symbolConfiguration = .init(pointSize: 13, weight: .semibold)
+        accessory.contentTintColor = .tertiaryLabelColor
+        accessory.setContentHuggingPriority(.required, for: .horizontal)
+
+        // NSTableCellView recolours these for the selection on its own.
+        imageView = iconView
+        textField = nameField
+
+        let stack = NSStackView(views: [iconView, nameField, spinner, accessory])
+        stack.orientation = .horizontal
+        stack.alignment = .centerY
+        stack.spacing = 6
+        stack.edgeInsets = NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 6)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            iconView.widthAnchor.constraint(equalToConstant: iconSize + 3),
+            iconView.heightAnchor.constraint(equalToConstant: iconSize + 3),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
+            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func configure(_ row: FileTreeRow, layout: FileTreeLayout) {
+        nameField.stringValue = row.entry.label
+        if icon != row.entry.icon {
+            icon = row.entry.icon
+            refreshIcon()
+        }
+
+        if row.isLoading { spinner.startAnimation(nil) } else { spinner.stopAnimation(nil) }
+        spinner.isHidden = !row.isLoading
+
+        if !row.isLoading, let failure = row.failure {
+            accessory.image = NSImage(systemSymbolName: "exclamationmark.triangle", accessibilityDescription: "Failed")
+            accessory.toolTip = failure
+            accessory.isHidden = false
+        } else if !row.isLoading, layout == .list, row.entry.isDirectory {
+            accessory.image = NSImage(systemSymbolName: "chevron.right", accessibilityDescription: nil)
+            accessory.toolTip = nil
+            accessory.isHidden = false
+        } else {
+            accessory.isHidden = true
         }
     }
 
-    /// Polls the pointer each frame while a drag is under way and, when it
-    /// rests near the list's top or bottom edge, scrolls the AppKit scroll
-    /// view by a few points — the way Finder and table views do — so the
-    /// rows under the drag stay what AppKit says they are.
-    private func startAutoscroll() {
-        guard autoscrollTask == nil else { return }
-        autoscrollTask = Task { @MainActor in
-            defer { autoscrollTask = nil }
-            while !Task.isCancelled, NSEvent.pressedMouseButtons & 1 != 0 {
-                if let view = scrollView.view, let window = view.window {
-                    scroll(view, pointer: window.convertPoint(fromScreen: NSEvent.mouseLocation))
+    /// Set by `FileTreeRowView` whenever its row is selected, focused or not,
+    /// as the SwiftUI row's `selectedID` check was.
+    var isRowSelected = false {
+        didSet { if oldValue != isRowSelected { refreshIcon() } }
+    }
+
+    /// Emphasized is a selected row in the focused outline: the selection
+    /// tint changes from the foreground colour to the contrasting one.
+    override var backgroundStyle: NSView.BackgroundStyle {
+        didSet { if oldValue != backgroundStyle { refreshIcon() } }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        refreshIcon()
+    }
+
+    /// Mirrors `FileTypeIconView`: own colours when idle, flat (`.template`)
+    /// on a selected row — in the foreground colour, or the contrasting
+    /// selection colour while the outline has focus.
+    private func refreshIcon() {
+        guard let icon else { return }
+        let isSelected = isRowSelected
+        let isDark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        let foreground = NSColor(Color.foreground)
+        let selectedTint = backgroundStyle == .emphasized ? NSColor.alternateSelectedControlTextColor : foreground
+        iconView.removeAllSymbolEffects(animated: false)
+
+        switch icon.glyph {
+            case .material(let name):
+                iconView.symbolConfiguration = nil
+                let variant = !isDark && FileTypeIcon.lightVariants.contains(name) ? "\(name)_light" : name
+                let image = NSImage(named: "material/\(variant)")
+                if isSelected, let template = image?.copy() as? NSImage {
+                    template.isTemplate = true
+                    iconView.image = template
+                    iconView.contentTintColor = selectedTint
+                } else {
+                    iconView.image = image
+                    iconView.contentTintColor = nil
                 }
-                try? await Task.sleep(for: .milliseconds(16))
+            case .symbol(let name):
+                // `.renderingMode(.original)` in the SwiftUI row: multicolor
+                // where the symbol has it, the tint for the rest. Selected rows
+                // draw flat, like `.template`.
+                // The placeholder has no multicolor variant, and multicolor
+                // mode ignores the tint, so its grey goes in as a palette.
+                let size = NSImage.SymbolConfiguration(pointSize: iconSize, weight: .regular)
+                    .applying(.init(colorRenderingMode: .gradient))
+                let colors: NSImage.SymbolConfiguration = if isSelected {
+                    .init(paletteColors: [selectedTint])
+                } else if name == "questionmark.app.dashed" {
+                    .init(paletteColors: [.secondaryLabelColor])
+                } else {
+                    .preferringMulticolor()
+                }
+                iconView.symbolConfiguration = size.applying(colors)
+                iconView.image = NSImage(systemSymbolName: name, accessibilityDescription: nil)
+                iconView.contentTintColor = isSelected ? selectedTint : foreground
+                addEffect(icon.effect)
+            case .custom(let name):
+                iconView.symbolConfiguration = .init(pointSize: iconSize, weight: .regular)
+                let image = NSImage(symbolName: name, bundle: .main, variableValue: 1) ?? NSImage(named: name)
+                iconView.image = image
+                iconView.contentTintColor = isSelected ? selectedTint : Self.brandColor(icon.brandRGB) ?? foreground
+                addEffect(icon.effect)
+        }
+    }
+
+    private func addEffect(_ effect: FileTypeIcon.Effect?) {
+        switch effect {
+            case nil: break
+            case .pulse: iconView.addSymbolEffect(.pulse)
+            case .breathe: iconView.addSymbolEffect(.breathe)
+            case .variableColor: iconView.addSymbolEffect(.variableColor.iterative)
+            case .rotate: iconView.addSymbolEffect(.rotate)
+        }
+    }
+
+    /// Near-black/white brand marks follow the appearance for contrast.
+    private static func brandColor(_ rgb: UInt32?) -> NSColor? {
+        guard let rgb else { return nil }
+        let red = (rgb >> 16) & 0xFF, green = (rgb >> 8) & 0xFF, blue = rgb & 0xFF
+        let high = max(red, green, blue), low = min(red, green, blue)
+        if high - low <= 32 && (high <= 50 || low >= 210) { return .labelColor }
+        return NSColor(srgbRed: CGFloat(red) / 255, green: CGFloat(green) / 255, blue: CGFloat(blue) / 255, alpha: 1)
+    }
+}
+
+/// Tells its cell when the row is selected, so the icon can go flat the
+/// moment the selection lands — not only once the outline has focus.
+final class FileTreeRowView: NSTableRowView {
+    override var isSelected: Bool {
+        didSet { syncCells() }
+    }
+
+    override func didAddSubview(_ subview: NSView) {
+        super.didAddSubview(subview)
+        (subview as? FileTreeCellView)?.isRowSelected = isSelected
+    }
+
+    private func syncCells() {
+        for case let cell as FileTreeCellView in subviews { cell.isRowSelected = isSelected }
+    }
+}
+
+/// A menu item that runs a closure; the menu owns it, so it can target itself.
+private final class ClosureMenuItem: NSMenuItem {
+    private let handler: () -> Void
+
+    init(_ title: String, symbol: String, handler: @escaping () -> Void) {
+        self.handler = handler
+        super.init(title: title, action: #selector(run), keyEquivalent: "")
+        target = self
+        image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+    }
+
+    required init(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    @objc private func run() { handler() }
+}
+
+extension FileBrowserOutlineView {
+    /// A row's identity for AppKit. Kept across updates — keyed by row id —
+    /// so the outline holds on to expansion, selection and scroll position
+    /// instead of treating every update as a brand-new tree.
+    final class TreeNode: NSObject {
+        var row: FileTreeRow
+        var children: [TreeNode] = []
+
+        init(row: FileTreeRow) {
+            self.row = row
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate {
+        var parent: FileBrowserOutlineView
+        weak var outlineView: NSOutlineView?
+
+        private var rootNodes: [TreeNode] = []
+        private var nodes: [String: TreeNode] = [:]
+        private var appliedLayout: FileTreeLayout?
+        private var appliedSelection: String?
+        /// Set while the model is pushed into the outline, so the delegate
+        /// callbacks that causes aren't read as user input and sent back.
+        private var isApplyingModel = false
+
+        /// How long a drag must rest on a closed folder before it opens.
+        /// AppKit's own spring-loading opens almost on contact, so every
+        /// folder a drag merely crosses would unfold.
+        private static let springLoadDelay: Duration = .milliseconds(1200)
+        /// True while a drag is over the outline; AppKit's expansion requests
+        /// are refused then, and only the spring-load timer opens folders.
+        private var isDragHovering = false
+        /// The closed folder the drag is resting on, and the timer that opens it.
+        private weak var springLoadNode: TreeNode?
+        private var springLoadTask: Task<Void, Never>?
+
+        init(parent: FileBrowserOutlineView) {
+            self.parent = parent
+        }
+
+        private var tree: FileTreeModel { parent.tree }
+
+        // MARK: Model → outline
+
+        /// Brings the outline in line with `tree.rows` touching as little as
+        /// it can: unchanged updates (most of them) do nothing, a folder that
+        /// opened or was re-read reloads only its own children, and a row
+        /// whose spinner or status changed just reconfigures its cell.
+        func apply(_ tree: FileTreeModel) {
+            let rows = tree.rows
+            let layout = tree.layout
+            let selectedID = tree.selectedID
+            guard let outlineView else { return }
+
+            let oldRootIDs = rootNodes.map(\.row.id)
+            let oldChildIDs = nodes.mapValues { $0.children.map(\.row.id) }
+
+            var newNodes: [String: TreeNode] = [:]
+            var roots: [TreeNode] = []
+            var stack: [TreeNode] = []
+            var restyled: [TreeNode] = []
+            for row in rows {
+                let node: TreeNode
+                if let existing = nodes[row.id] {
+                    if existing.row != row { restyled.append(existing) }
+                    existing.row = row
+                    existing.children = []
+                    node = existing
+                } else {
+                    node = TreeNode(row: row)
+                }
+                newNodes[row.id] = node
+                while let last = stack.last, last.row.depth >= row.depth { stack.removeLast() }
+                if let parentNode = stack.last { parentNode.children.append(node) } else { roots.append(node) }
+                stack.append(node)
+            }
+            rootNodes = roots
+            nodes = newNodes
+
+            isApplyingModel = true
+            defer { isApplyingModel = false }
+
+            if layout != appliedLayout || roots.map(\.row.id) != oldRootIDs {
+                appliedLayout = layout
+                outlineView.reloadData()
+            } else {
+                // Display order puts a folder before anything inside it, so
+                // skipping descendants of a reloaded folder avoids repeat work.
+                var reloaded: [String] = []
+                for row in rows {
+                    guard let node = newNodes[row.id],
+                          node.children.map(\.row.id) != (oldChildIDs[row.id] ?? []),
+                          !reloaded.contains(where: { row.id.hasPrefix($0 + "/") }) else { continue }
+                    reloaded.append(row.id)
+                    outlineView.reloadItem(node, reloadChildren: true)
+                }
+                for node in restyled {
+                    let index = outlineView.row(forItem: node)
+                    guard index >= 0,
+                          let cell = outlineView.view(atColumn: 0, row: index, makeIfNecessary: false) as? FileTreeCellView
+                            else { continue }
+                    cell.configure(node.row, layout: layout)
+                }
+            }
+
+            // Expansion follows the model; display order opens parents first.
+            for row in rows where row.entry.isDirectory {
+                guard let node = newNodes[row.id] else { continue }
+                let isOpen = outlineView.isItemExpanded(node)
+                if row.isExpanded && !isOpen {
+                    outlineView.expandItem(node)
+                } else if !row.isExpanded && isOpen {
+                    outlineView.collapseItem(node)
+                }
+            }
+
+            let target = selectedID.flatMap { newNodes[$0] }.map { outlineView.row(forItem: $0) } ?? -1
+            if target >= 0 {
+                if outlineView.selectedRow != target {
+                    outlineView.selectRowIndexes(IndexSet(integer: target), byExtendingSelection: false)
+                }
+                // Only a selection made elsewhere (the editor, New File) scrolls.
+                if selectedID != appliedSelection { outlineView.scrollRowToVisible(target) }
+            } else if outlineView.selectedRow >= 0 {
+                outlineView.deselectAll(nil)
+            }
+            appliedSelection = selectedID
+        }
+
+        // MARK: Data source
+
+        func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
+            guard let node = item as? TreeNode else { return rootNodes.count }
+            return node.children.count
+        }
+
+        func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
+            guard let node = item as? TreeNode else { return rootNodes[index] }
+            return node.children[index]
+        }
+
+        func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool {
+            guard let node = item as? TreeNode else { return false }
+            return node.row.entry.isDirectory && tree.layout == .tree
+        }
+
+        // MARK: Delegate
+
+        func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? {
+            FileTreeRowView()
+        }
+
+        func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
+            guard let node = item as? TreeNode else { return nil }
+            let cell = outlineView.makeView(withIdentifier: FileTreeCellView.identifier, owner: self) as? FileTreeCellView
+            ?? FileTreeCellView(frame: .zero)
+            cell.configure(node.row, layout: tree.layout)
+            return cell
+        }
+
+        func outlineViewSelectionDidChange(_ notification: Notification) {
+            guard !isApplyingModel, let outlineView else { return }
+            let node = outlineView.item(atRow: outlineView.selectedRow) as? TreeNode
+            appliedSelection = node?.row.id
+            tree.selectedID = node?.row.id
+        }
+
+        /// A click on the triangle, an arrow key or Option-click: the model
+        /// opens the folder (and reads it); the outline follows on the next update.
+        func outlineView(_ outlineView: NSOutlineView, shouldExpandItem item: Any) -> Bool {
+            if isApplyingModel { return true }
+            guard !isDragHovering, let node = item as? TreeNode, tree.layout == .tree, !tree.isFiltering else { return false }
+            tree.setExpanded(node.row.entry.url, true)
+            return true
+        }
+
+        func outlineView(_ outlineView: NSOutlineView, shouldCollapseItem item: Any) -> Bool {
+            if isApplyingModel { return true }
+            guard let node = item as? TreeNode, !tree.isFiltering else { return false }
+            tree.setExpanded(node.row.entry.url, false)
+            return true
+        }
+
+        @objc func handleDoubleClick(_ sender: NSOutlineView) {
+            guard let node = sender.item(atRow: sender.clickedRow) as? TreeNode else { return }
+            parent.onOpen(node.row.entry)
+        }
+
+        private var selectedEntry: WorkspaceFileEntry? {
+            guard let outlineView else { return nil }
+            return (outlineView.item(atRow: outlineView.selectedRow) as? TreeNode)?.row.entry
+        }
+
+        func openSelection() -> Bool {
+            guard let entry = selectedEntry else { return false }
+            parent.onOpen(entry)
+            return true
+        }
+
+        func deleteSelection() -> Bool {
+            guard let entry = selectedEntry else { return false }
+            parent.onDelete(entry)
+            return true
+        }
+
+        // MARK: Drag & drop
+
+        func outlineView(_ outlineView: NSOutlineView, pasteboardWriterForItem item: Any) -> (any NSPasteboardWriting)? {
+            guard let node = item as? TreeNode else { return nil }
+            let entry = node.row.entry
+            let dragItem = FileTreeDragItem(source: tree.dragSourceID, path: entry.url.path, isDirectory: entry.isDirectory)
+            guard let data = try? JSONEncoder().encode(dragItem) else { return nil }
+            let pasteboardItem = NSPasteboardItem()
+            pasteboardItem.setData(data, forType: .fileTreeDragItem)
+            return pasteboardItem
+        }
+
+        func outlineView(
+            _ outlineView: NSOutlineView,
+            validateDrop info: any NSDraggingInfo,
+            proposedItem item: Any?,
+            proposedChildIndex index: Int
+        ) -> NSDragOperation {
+            guard info.draggingPasteboard.availableType(from: [.fileTreeDragItem]) != nil else { return [] }
+            isDragHovering = true
+            let point = outlineView.convert(info.draggingLocation, from: nil)
+            scheduleSpringLoad(for: outlineView.item(atRow: outlineView.row(at: point)) as? TreeNode, in: outlineView)
+            // A file passes the drop to the folder it's in.
+            if let node = item as? TreeNode, !node.row.entry.isDirectory {
+                outlineView.setDropItem(outlineView.parent(forItem: node), dropChildIndex: NSOutlineViewDropOnItemIndex)
+            } else {
+                outlineView.setDropItem(item, dropChildIndex: NSOutlineViewDropOnItemIndex)
+            }
+            return .move
+        }
+
+        func outlineView(
+            _ outlineView: NSOutlineView,
+            acceptDrop info: any NSDraggingInfo,
+            item: Any?,
+            childIndex index: Int
+        ) -> Bool {
+            endDragHover()
+            guard let data = info.draggingPasteboard.data(forType: .fileTreeDragItem),
+                  let dragItem = try? JSONDecoder().decode(FileTreeDragItem.self, from: data) else { return false }
+            // Empty space is the folder being browsed.
+            let folder: URL
+            if let node = item as? TreeNode {
+                folder = node.row.entry.isDirectory ? node.row.entry.url : node.row.entry.url.deletingLastPathComponent()
+            } else {
+                folder = tree.directory
+            }
+            return parent.onDropItems([dragItem], folder)
+        }
+
+        /// Drags start here, so this also covers one that leaves the outline
+        /// and ends elsewhere or is cancelled.
+        func outlineView(
+            _ outlineView: NSOutlineView,
+            draggingSession session: NSDraggingSession,
+            endedAt screenPoint: NSPoint,
+            operation: NSDragOperation
+        ) {
+            endDragHover()
+        }
+
+        /// Starts the open timer for a closed folder under the drag, keeps
+        /// the running one while the drag stays on it, and cancels it as soon
+        /// as the drag moves to another row.
+        private func scheduleSpringLoad(for node: TreeNode?, in outlineView: NSOutlineView) {
+            let candidate = node.flatMap { node -> TreeNode? in
+                guard tree.layout == .tree, !tree.isFiltering,
+                      node.row.entry.isDirectory, !outlineView.isItemExpanded(node) else { return nil }
+                return node
+            }
+            guard candidate !== springLoadNode else { return }
+            springLoadTask?.cancel()
+            springLoadNode = candidate
+            guard let candidate else { return }
+            springLoadTask = Task { [weak self, weak outlineView, weak candidate] in
+                try? await Task.sleep(for: Self.springLoadDelay)
+                guard !Task.isCancelled, let self, let outlineView, let candidate,
+                      candidate === self.springLoadNode else { return }
+                // validateDrop stops when the drag leaves the outline, so
+                // check the drag is still alive and still on this row.
+                guard NSEvent.pressedMouseButtons & 1 != 0, let window = outlineView.window else {
+                    return self.endDragHover()
+                }
+                let point = outlineView.convert(window.mouseLocationOutsideOfEventStream, from: nil)
+                guard outlineView.visibleRect.contains(point),
+                      outlineView.item(atRow: outlineView.row(at: point)) as? TreeNode === candidate else {
+                    self.springLoadNode = nil
+                    return
+                }
+                self.springLoadNode = nil
+                self.tree.setExpanded(candidate.row.entry.url, true)
             }
         }
-    }
 
-    private func scroll(_ scrollView: NSScrollView, pointer: NSPoint) {
-        // Window coordinates run upward; insets are the header and footer bars
-        // the list scrolls beneath.
-        let frame = scrollView.convert(scrollView.bounds, to: nil)
-        guard frame.minX <= pointer.x, pointer.x <= frame.maxX else { return }
-        let insets = scrollView.contentInsets
-        guard let step = FileTreeAutoscroll.step(fromTop: frame.maxY - insets.top - pointer.y,
-                                                 fromBottom: pointer.y - (frame.minY + insets.bottom)) else { return }
-        let clip = scrollView.contentView
-        var origin = clip.bounds.origin
-        origin.y += clip.isFlipped ? step : -step
-        let constrained = clip.constrainBoundsRect(NSRect(origin: origin, size: clip.bounds.size))
-        guard constrained.origin != clip.bounds.origin else { return }
-        clip.scroll(to: constrained.origin)
-        scrollView.reflectScrolledClipView(clip)
-    }
-
-    /// Files get the same width empty, so names line up at every depth.
-    private func disclosure(for row: FileTreeRow) -> some View {
-        Button {
-            tree.setExpanded(row.entry.url, !row.isExpanded)
-        } label: {
-            Image(systemName: "chevron.right")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .rotationEffect(.degrees(row.isExpanded ? 90 : 0))
-                .frame(width: 12)
-                .contentShape(Rectangle())
+        private func endDragHover() {
+            isDragHovering = false
+            springLoadTask?.cancel()
+            springLoadTask = nil
+            springLoadNode = nil
         }
-        .buttonStyle(.plain)
-        .opacity(row.entry.isDirectory ? 1 : 0)
-        .disabled(!row.entry.isDirectory)
-        .accessibilityLabel(row.isExpanded ? "Collapse" : "Expand")
-    }
 
-    @ViewBuilder private func status(of row: FileTreeRow) -> some View {
-        if row.isLoading {
-            ProgressView().controlSize(.mini)
-        } else if let failure = row.failure {
-            Image(systemName: "exclamationmark.triangle")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .help(failure)
-        } else if tree.layout == .list && row.entry.isDirectory {
-            Image(systemName: "chevron.right")
-                .font(.caption2)
-                .foregroundStyle(.tertiary)
+        // MARK: Context menu
+
+        /// Built fresh for the right-clicked row each time the menu opens.
+        func menuNeedsUpdate(_ menu: NSMenu) {
+            menu.removeAllItems()
+            guard let outlineView,
+                  let node = outlineView.item(atRow: outlineView.clickedRow) as? TreeNode else { return }
+            let entry = node.row.entry
+            let parent = parent
+            let tree = tree
+
+            if parent.isLocal && !entry.isDirectory {
+                menu.addItem(ClosureMenuItem("Open in Default App", symbol: "arrow.up.forward.app") {
+                    NSWorkspace.shared.open(entry.url)
+                })
+            }
+            if entry.isDirectory {
+                if tree.layout == .tree {
+                    menu.addItem(ClosureMenuItem("Open as Root", symbol: "folder") {
+                        tree.navigate(to: entry.url)
+                    })
+                }
+                menu.addItem(ClosureMenuItem("Open in Terminal", symbol: "terminal") {
+                    parent.onOpenInTerminal(entry)
+                })
+            }
+            if !menu.items.isEmpty { menu.addItem(.separator()) }
+            menu.addItem(ClosureMenuItem("Copy Path", symbol: "document.on.document") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(entry.url.path, forType: .string)
+            })
+            if parent.isLocal {
+                menu.addItem(ClosureMenuItem("Reveal in Finder", symbol: "folder") {
+                    NSWorkspace.shared.activateFileViewerSelecting([entry.url])
+                })
+            }
+            menu.addItem(.separator())
+            menu.addItem(ClosureMenuItem("Rename…", symbol: "pencil") {
+                parent.onRename(entry)
+            })
+            menu.addItem(ClosureMenuItem(parent.deletionIsRecoverable ? "Move to Trash…" : "Delete Permanently…",
+                                         symbol: "trash") {
+                parent.onDelete(entry)
+            })
         }
     }
 }

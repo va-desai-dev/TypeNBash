@@ -11,6 +11,7 @@ struct NavigationSidebar: View {
     @State private var diffListTab: DiffListTab = .changes
     @State private var isFiltering = false
     @State private var isNamingFolder = false
+    @Binding var higlightedGitFile: String?
 
     private var tree: FileTreeModel { session.fileBrowser.tree }
 
@@ -29,25 +30,17 @@ struct NavigationSidebar: View {
     }
 
     var body: some View {
-        ZStack {
-            tabContent
-        }
-        .safeAreaBar(edge: .top) {
-            VStack(spacing: 0) {
-                SidebarTabPicker(selection: $selectedTab)
-                topAccessory
+        Group {
+            if selectedTab == .files {
+                NativeFileOutlineHost { tabContent } topBar: { header } bottomBar: { footer }
+                    .ignoresSafeArea(.container, edges: .vertical)
+            } else {
+                ZStack { tabContent }
+                    .scrollEdgeEffectStyle(.hard, for: .vertical)
+                    .background(AppTheme.shared.sidePaneBackground)
+                    .safeAreaBar(edge: .top) { header }
+                    .safeAreaBar(edge: .bottom) { footer }
             }
-        }
-        .safeAreaInset(edge: .bottom, alignment: .center) {
-            SidebarFooterSearch(
-                menuLabel: selectedTab.menuLabel,
-                menuIcon: selectedTab.menuIcon,
-                menuHelp: selectedTab.menuHelp,
-                filter: filter,
-                filterPlaceholder: selectedTab.filterPlaceholder,
-                isFiltering: $isFiltering,
-                menuItems: { footerMenu }
-            )
         }
         .onChange(of: isFiltering) { _, isShown in
             if !isShown { tree.filter = "" }
@@ -68,7 +61,12 @@ struct NavigationSidebar: View {
                 )
             case .git:
                 if let diff = git.diff, let refs = git.refs {
-                    GitDiffFileList(model: diff, selection: diffListTab, refs: refs)
+                    GitDiffFileList(
+                        model: diff,
+                        selection: diffListTab,
+                        refs: refs,
+                        control: git.status
+                    )
                 }
             case .search:
                 ProjectSearchView(
@@ -77,6 +75,25 @@ struct NavigationSidebar: View {
                     files: session.fileBrowser
                 )
         }
+    }
+
+    private var header: some View {
+        VStack(spacing: 0) {
+            SidebarTabPicker(selection: $selectedTab)
+            topAccessory
+        }
+    }
+
+    private var footer: some View {
+        SidebarFooterSearch(
+            menuLabel: selectedTab.menuLabel,
+            menuIcon: selectedTab.menuIcon,
+            menuHelp: selectedTab.menuHelp,
+            filter: filter,
+            filterPlaceholder: selectedTab.filterPlaceholder,
+            isFiltering: $isFiltering,
+            menuItems: { footerMenu }
+        )
     }
 
     @ViewBuilder

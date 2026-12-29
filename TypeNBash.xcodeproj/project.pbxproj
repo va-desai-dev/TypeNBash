@@ -29,6 +29,7 @@
 		7C4BBA22305BCD5F00B937A5 /* Exceptions for "TypeNBash" folder in "TypeNBash" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
+				Features/FileBrowser/Views/_FileBrowserOutlineView.swift,
 				Info.plist,
 			);
 			target = 7C3CC8CD3055BB7300D76564 /* TypeNBash */;

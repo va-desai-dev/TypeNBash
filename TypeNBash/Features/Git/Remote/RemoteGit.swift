@@ -153,11 +153,10 @@ struct RemoteGit {
 
     // MARK: Comparison
 
-    func diff(directory: URL, scope requestedScope: GitDiffScope, selectedPath: String?) async throws -> GitDiffResult {
-        let root = try await repositoryRoot(in: directory)
-        // Where the branch and its upstream diverged, so Committed is exactly
-        // what a push would send. Without `-u` there is no upstream, so fall
-        // back to the same-named remote branch, then the remote's default.
+    /// What the branch would be pushed against, most specific first: its
+    /// upstream, else the same-named remote branch (pushed without `-u`),
+    /// else the remote's default branch (never pushed).
+    private func upstreamCandidates(in root: URL) async -> [String] {
         var candidates = ["@{upstream}"]
         let remotes = (try? await run(["remote"], in: root))
             .map { String(decoding: $0, as: UTF8.self).split(whereSeparator: \.isNewline).map(String.init) } ?? []
@@ -168,30 +167,53 @@ struct RemoteGit {
             }
             candidates.append("refs/remotes/\(remote)/HEAD")
         }
-        var upstreamBase: String?
-        for candidate in candidates where upstreamBase == nil {
-            upstreamBase = (try? await run(["merge-base", "HEAD", candidate], in: root))
+        return candidates
+    }
+
+    /// The first candidate that names a commit, as its full object ID.
+    private func upstreamTip(in root: URL) async -> String? {
+        for candidate in await upstreamCandidates(in: root) {
+            let tip = (try? await run(["rev-parse", "--verify", "-q", candidate + "^{commit}"], in: root))
                 .map { String(decoding: $0, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) }
-                .flatMap { $0.isEmpty ? nil : $0 }
+            if let tip, !tip.isEmpty { return tip }
         }
-        let scope: GitDiffScope = upstreamBase == nil ? .uncommitted : requestedScope
+        return nil
+    }
+
+    /// Commits a push would send, newest first, capped at `limit`.
+    func unpushedCommits(directory: URL, limit: Int = 100) async throws -> [GitUnpushedCommit] {
+        let root = try await repositoryRoot(in: directory)
+        guard let tip = await upstreamTip(in: root) else { return [] }
+        let log = try await run(["log", "-z", "--max-count=\(limit)", "--topo-order",
+                                 "--format=%H%x1f%an%x1f%at%x1f%s", "HEAD", "--not", tip], in: root)
+        return RemoteGitParser.commits(log: log)
+    }
+
+    func diff(directory: URL, scope: GitDiffScope, selectedPath: String?) async throws -> GitDiffResult {
+        let root = try await repositoryRoot(in: directory)
+        let hasUpstream = await upstreamTip(in: root) != nil
         let comparison: [String]
-        if scope == .committed, let upstreamBase {
-            comparison = [upstreamBase, "HEAD"]
+        if case .commit(let id) = scope {
+            // Only an object ID reaches the command line, never an option.
+            guard !id.isEmpty, id.allSatisfy(\.isHexDigit) else { throw RemoteGitError.failed("Unknown commit.") }
+            if let parent = try? await run(["rev-parse", "--verify", "-q", id + "^"], in: root) {
+                comparison = [String(decoding: parent, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines), id]
+            } else {
+                comparison = [try await emptyTree(in: root), id]
+            }
         } else if (try? await run(["rev-parse", "--verify", "-q", "HEAD^{tree}"], in: root)) != nil {
             comparison = ["HEAD"]
         } else {
             // Before the first commit there is no HEAD, so compare against the
-            // empty tree — hashed on the host so SHA-256 repositories work too.
-            let empty = try await run(["hash-object", "-t", "tree", "/dev/null"], in: root)
-            comparison = [String(decoding: empty, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)]
+            // empty tree.
+            comparison = [try await emptyTree(in: root)]
         }
         let options = ["--no-color", "--no-ext-diff", "--no-textconv", "-M"]
 
         let names = try await run(["diff"] + comparison + options + ["--name-status", "-z"], in: root)
         // `git diff` never lists untracked files; libgit2's comparison does,
         // for every scope that reaches the working tree.
-        let untracked = scope == .committed ? Data()
+        let untracked = scope.isCommit ? Data()
             : try await run(["ls-files", "--others", "--exclude-standard", "-z"], in: root)
         // Staged and unstaged state per file; committed files have neither.
         var changes: [SourceControlChange] = []
@@ -215,13 +237,10 @@ struct RemoteGit {
             stats.insertions += await RemoteGitParser.lineCount(grepCounts: counts)
         }
 
-        let relativeSelection = selectedPath.map { path in
-            let prefix = root.path + "/"
-            return path.hasPrefix(prefix) ? String(path.dropFirst(prefix.count)) : path
-        }
+        let relativeSelection = selectedPath.map { GitDiffResult.relativePath($0, in: root) }
         guard let file = files.first(where: { $0.path == relativeSelection }) ?? files.first else {
-            return GitDiffResult(files: files, selectedPath: nil, rows: [], message: "No changes in this comparison.",
-                                 stats: stats, hasUpstream: upstreamBase != nil)
+            return GitDiffResult(root: root, files: files, selectedPath: nil, rows: [], message: "No changes in this comparison.",
+                                 stats: stats, hasUpstream: hasUpstream)
         }
 
         let patch: Data
@@ -236,21 +255,39 @@ struct RemoteGit {
         }
         let parsed = await RemoteGitParser.rows(fromPatch: patch)
         if parsed.binary {
-            return GitDiffResult(files: files, selectedPath: file.path, rows: [],
-                                 message: "Binary file. No text comparison is available.", stats: stats, hasUpstream: upstreamBase != nil)
+            return GitDiffResult(root: root, files: files, selectedPath: file.path, rows: [],
+                                 message: "Binary file. No text comparison is available.", stats: stats, hasUpstream: hasUpstream)
         }
         return GitDiffResult(
-            files: files, selectedPath: file.path, rows: parsed.rows,
+            root: root, files: files, selectedPath: file.path, rows: parsed.rows,
             message: parsed.truncated ? "Preview limited to 20,000 lines."
                 : parsed.rows.isEmpty ? "No textual changes (file metadata or conflict)." : nil,
-            stats: stats, hasUpstream: upstreamBase != nil
+            stats: stats, hasUpstream: hasUpstream
         )
+    }
+
+    /// The empty tree's ID, hashed on the host so SHA-256 repositories work too.
+    private func emptyTree(in root: URL) async throws -> String {
+        let empty = try await run(["hash-object", "-t", "tree", "/dev/null"], in: root)
+        return String(decoding: empty, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
 
 /// Pure parsers for git's machine-readable output, run off the main actor
 /// because a large diff is a lot of text.
 nonisolated enum RemoteGitParser {
+    /// `git log -z --format=%H%x1f%an%x1f%at%x1f%s`: one NUL-separated
+    /// record per commit, fields split by the unit separator.
+    static func commits(log: Data) -> [GitUnpushedCommit] {
+        nullSeparated(log).compactMap { record in
+            let fields = record.split(separator: "\u{1F}", omittingEmptySubsequences: false).map(String.init)
+            guard fields.count >= 4, let seconds = TimeInterval(fields[2]) else { return nil }
+            return GitUnpushedCommit(id: fields[0].trimmingCharacters(in: .whitespacesAndNewlines),
+                                     summary: fields[3...].joined(separator: "\u{1F}"),
+                                     author: fields[1], date: Date(timeIntervalSince1970: seconds))
+        }
+    }
+
     static func nullSeparated(_ data: Data) -> [String] {
         String(decoding: data, as: UTF8.self)
             .split(separator: "\0")
@@ -345,7 +382,7 @@ nonisolated enum RemoteGitParser {
         func file(path: String, oldPath: String, status: GitDiffStatus) -> GitDiffFile {
             let stage = stages[path] ?? stages[oldPath]
             return GitDiffFile(path: path, oldPath: oldPath, status: status,
-                               staged: stage?.staged ?? (scope == .committed),
+                               staged: stage?.staged ?? scope.isCommit,
                                unstaged: stage?.unstaged ?? (scope == .uncommitted))
         }
         var files: [GitDiffFile] = []

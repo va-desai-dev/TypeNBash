@@ -18,7 +18,7 @@ def script(file, name):
 
 helper = script("AppClasses/RemoteSessionControl/SSHRemoteHelper.swift", "static let script")
 scripts = {name: script("AppClasses/RemoteSessionControl/SSHWorkspaceFileSystem.swift", f"static let {name}Script")
-           for name in ["list", "read", "write", "createFile", "mkdir", "remove", "move", "find"]}
+           for name in ["list", "read", "write", "mkdir", "remove", "move", "find"]}
 scripts["search"] = script("Features/Search/Runtime/ProjectSearchFileAccess.swift", "static let remoteScript")
 scripts["editorGitBaseline"] = script("Features/Git/Remote/RemoteGit+EditorBaseline.swift", "editorBaselineScript")
 # Test-only: echoes its arguments and stdin after a delay, to force reply order.
@@ -73,7 +73,6 @@ with tempfile.TemporaryDirectory(prefix="centcom-ssh-helper-") as temporary:
     assert set(listing) == {"notes.md", "folder"} and listing["folder"]["directory"]
     assert listing["notes.md"]["size"] == 12 and abs(listing["notes.md"]["mtime"] - file.stat().st_mtime) < 1
     assert ".hidden" in {entry["name"] for entry in json.loads(remote.output("list", str(root), "1"))}
-    assert "FileExistsError" in remote.call("createFile", str(file), data=b"x")["error"]
     assert "FileExistsError" in remote.call("mkdir", str(root / "folder"))["error"]
     assert file.read_bytes() == b"first\r\nline\n"
     assert remote.output("search", "read", str(root), str(file), "100") == file.read_bytes()
@@ -87,7 +86,7 @@ with tempfile.TemporaryDirectory(prefix="centcom-ssh-helper-") as temporary:
     assert ".hidden/notes-secret" in {entry["name"] for entry in hidden}
     assert len(json.loads(remote.output("find", str(root), "notes", "1", "2"))) == 2
     assert json.loads(remote.output("find", str(root), "folder", "0", "10"))[0]["directory"]
-    print("PASS: list with mtime, bounded read, atomic write, mkdir/create errors, search, find, and baseline scripts")
+    print("PASS: list with mtime, bounded read, atomic write, mkdir collisions, search, find, and baseline scripts")
 
     doomed = root / "doomed.txt"
     doomed.write_text("x")

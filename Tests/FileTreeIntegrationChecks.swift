@@ -72,6 +72,72 @@ struct FileTreeIntegrationChecks {
         fatalError("Timed out waiting for: \(message)")
     }
 
+    /// Exercise the real Files tab under a toolbar, including the outer SwiftUI split.
+    @MainActor static func viewportChecks(root: URL) async throws {
+        let folder = root.appendingPathComponent("viewport", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for i in 0..<40 { try Data().write(to: folder.appendingPathComponent("File-\(i).swift")) }
+        let session = WindowSession(localRoot: folder)
+        let tree = session.fileBrowser.tree
+        let git = GitWorkspace(directory: folder, remote: nil)
+        let search = ProjectSearchModel(session: session, editor: EditorSession())
+        let host = NSHostingController(rootView: NavigationSplitView {
+            NavigationSidebar(session: session, git: git, search: search,
+                              selectedTab: .constant(.files), hideConsole: .constant(true),
+                              higlightedGitFile: .constant(nil))
+                .toolbar { ToolbarItem { Text("Project") } }
+                .navigationSplitViewColumnWidth(min: 250, ideal: 280)
+        } detail: { Text("Preview") })
+        let window = NSWindow(contentRect: NSRect(x: 60, y: 60, width: 800, height: 520),
+                              styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.toolbar = NSToolbar(identifier: "FileTreeViewport")
+        window.contentViewController = host
+        window.setContentSize(NSSize(width: 800, height: 520))
+        window.orderFront(nil)
+        defer { window.close() }
+
+        func findOutline(in view: NSView) -> FileTreeOutlineView? {
+            if let outline = view as? FileTreeOutlineView { return outline }
+            return view.subviews.lazy.compactMap { findOutline(in: $0) }.first
+        }
+        await until("outline displayed") { findOutline(in: host.view)?.numberOfRows == 40 }
+        guard let outline = findOutline(in: host.view), let scroll = outline.enclosingScrollView else {
+            fatalError("Missing file outline")
+        }
+        let clip = scroll.contentView
+        await until("sidebar accessory layout") { clip.contentInsets.bottom > 0 && clip.contentInsets.top > 0 }
+        let surface = scroll.convert(scroll.bounds, to: nil)
+        let top = surface.maxY - clip.contentInsets.top
+        let bottom = surface.minY + clip.contentInsets.bottom
+        let split = sequence(first: scroll as NSView, next: { $0.superview })
+            .compactMap { $0 as? NSSplitView }.first
+        guard let item = (split?.delegate as? NSSplitViewController)?.splitViewItems.first,
+              let picker = item.topAlignedAccessoryViewControllers.first,
+              let filter = item.bottomAlignedAccessoryViewControllers.first else {
+            fatalError("Missing native file tree accessories")
+        }
+        if #available(macOS 26.1, *) {
+            check(picker.preferredScrollEdgeEffectStyle == .soft && filter.preferredScrollEdgeEffectStyle == .soft,
+                  "Both file tree accessories request soft edges")
+        }
+        check(scroll.automaticallyAdjustsContentInsets && clip.automaticallyAdjustsContentInsets
+              && abs(surface.height - host.view.bounds.height) < 1
+              && abs(top - picker.view.convert(picker.view.bounds, to: nil).minY) < 1
+              && abs(bottom - filter.view.convert(filter.view.bounds, to: nil).maxY) < 1,
+              "The outline extends behind the toolbar, picker and filter with native insets")
+        check(outline.convert(outline.rect(ofRow: 0), to: nil).maxY <= top + 1,
+              "The first row clears the picker")
+        tree.selectedID = tree.rows.last?.id
+        await until("last file revealed") { outline.selectedRow == 39 }
+        let last = outline.convert(outline.rect(ofRow: 39), to: nil)
+        check(last.minY >= bottom - 1 && last.maxY <= top + 1, "The last file clears the filter")
+        tree.filter = "File-12.swift"
+        await until("filtered outline") { outline.numberOfRows == 1 }
+        let result = outline.convert(outline.rect(ofRow: 0), to: nil)
+        check(result.minY >= bottom - 1 && result.maxY <= top + 1, "Filtering leaves the result visible")
+    }
+
     @MainActor static func autoscrollChecks() async throws {
         typealias Autoscroll = FileTreeAutoscroll
         let edge = Autoscroll.edge
@@ -430,6 +496,23 @@ struct FileTreeIntegrationChecks {
         remote.setExpanded(folder, false)
         check(gated.watched == ["/remote"], "Collapsing a folder stops watching it")
 
+        // Path lookups for the jump bar go through the tree's filesystem: an
+        // on-screen folder answers from its listing, any other is read fresh.
+        check(remote.cachedEntries(in: home)?.map(\.label) == ["folder"], "A watched folder's listing is shared")
+        check(remote.cachedEntries(in: folder) == nil, "An unwatched folder has no shared listing")
+        let requests = gated.pending.count
+        let shown = try await remote.entries(in: home)
+        check(shown.map(\.label) == ["folder"] && gated.pending.count == requests, "An on-screen folder is not re-read")
+        let lookup = Task { try await remote.entries(in: folder) }
+        await until("lookup request") { gated.pending.count == requests + 1 }
+        check(gated.pending[requests].path == folder.path, "An off-screen folder is read through the filesystem")
+        gated.pending[requests].resume.resume(returning: [
+            WorkspaceFileEntry(url: folder.appendingPathComponent("z.txt"), isDirectory: false, byteCount: nil),
+            WorkspaceFileEntry(url: folder.appendingPathComponent("a.txt"), isDirectory: false, byteCount: nil),
+        ])
+        check(try await lookup.value.map(\.label) == ["a.txt", "z.txt"], "Looked-up entries use the tree's sort")
+        check(remote.cachedEntries(in: folder) == nil && remote.rows.count == 1, "A lookup leaves the tree untouched")
+
         gated.pending.removeAll()
         remote.use(fileSystem: gated, initialDirectory: home)
         await until("reconnect request") { gated.pending.count == 1 }
@@ -438,6 +521,7 @@ struct FileTreeIntegrationChecks {
         check(remote.rows.isEmpty && !remote.isLoading, "A failed root listing reports its error")
 
         tree.layout = .list
+        try await viewportChecks(root: root)
         try await autoscrollChecks()
         try await renameChecks(root: root)
         try await moveChecks(root: root)

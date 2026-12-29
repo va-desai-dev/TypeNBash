@@ -3,14 +3,13 @@ import Foundation
 import SwiftUI
 
 struct SSHConnectionSheet: View {
-    @Environment(\.dismiss) private var dismiss
-
-    let windowSession: WindowSession
     let profileStore: SSHProfileStore
-    var onConnect: () -> Void = {}
-    var isEmbedded = false
+    /// Called with the saved profile's ID once its handshake succeeds.
+    var onConnect: (UUID) -> Void = { _ in }
+    /// Pre-fills the form when returning from the project step, so a re-test
+    /// saves over the same profile instead of creating a duplicate.
     var initialProfile: SSHConnectionProfile?
-    var onCancel: (() -> Void)?
+    var onCancel: () -> Void = {}
 
     @State private var host = ""
     @State private var user = ""
@@ -18,23 +17,21 @@ struct SSHConnectionSheet: View {
     @State private var authenticationStyle = AuthenticationStyle.keyOrAgent
     @State private var identityPath = ""
     @State private var password = ""
-    @State private var remoteRoot = ""
     @State private var connectionError: String?
     @State private var isConnecting = false
     @State private var connectionTask: Task<Void, Never>?
     @State private var editingProfileID: UUID?
-    @State private var saveProfile = true
     @State private var rememberPassword = false
     @State private var isChoosingIdentity = false
     @FocusState private var focusedField: Field?
 
     private var openFileURL: some View {
-        Button {
-            isChoosingIdentity = true
-        } label: {
-            Label("Choose Key", systemImage: "key.horizontal")
-        }
-        .disabled(isConnecting)
+        Button("Choose Key", systemImage: "folder.fill") {  isChoosingIdentity = true }
+            .labelStyle(.iconOnly)
+            .buttonStyle(.plain)
+            .foregroundStyle(Color.blue)
+            .symbolColorRenderingMode(.gradient)
+            .disabled(isConnecting)
     }
 
     /// The app's own picker rather than NSOpenPanel. Opens in ~/.ssh with hidden
@@ -76,23 +73,27 @@ struct SSHConnectionSheet: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
-            Divider()
-            connectionForm
-            Divider()
-            actions
-        }
-        .frame(width: isEmbedded ? 420 : 500, height: isEmbedded ? 780 : 540)
-        .background(isEmbedded ? Color.card : Color.card)
-        .foregroundStyle(isEmbedded ? Color.primary : Color.foreground)
-        .tint(Color.accentColor)
-        .onAppear {
-            if let initialProfile { apply(initialProfile) }
-            focusedField = .host
-        }
-        .onDisappear { connectionTask?.cancel() }
-        .sheet(isPresented: $isChoosingIdentity) { identityPicker }
+        connectionForm
+            .safeAreaBar(edge: .top) {
+                PaneBar(edge: .top, vspacing: 4, showsDivider: true, isTransparent: true) {
+                    header
+                }
+            }
+            .safeAreaBar(edge: .bottom) {
+                PaneBar(edge: .bottom, vspacing: 4, showsDivider: true, isTransparent: true) {
+                    actions
+                }
+            }
+            .frame(width: 420, height: 780)
+            .background(AppTheme.shared.sidePaneBackground)
+            .foregroundStyle(Color.primary)
+            .tint(Color.accentColor)
+            .onAppear {
+                if let initialProfile { apply(initialProfile) }
+                focusedField = .host
+            }
+            .onDisappear { connectionTask?.cancel() }
+            .sheet(isPresented: $isChoosingIdentity) { identityPicker }
     }
 
     private var header: some View {
@@ -104,9 +105,9 @@ struct SSHConnectionSheet: View {
                 .background(Color.accentColor.opacity(0.14), in: .rect(cornerRadius: 8))
 
             VStack(alignment: .leading, spacing: 2) {
-                Text("Connect over SSH")
+                Text("Add SSH Connection")
                     .font(.headline)
-                Text("The entire TypeNBash window will use this remote workspace.")
+                Text("Tests the handshake and saves the host. Choose a folder when creating a project.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -118,124 +119,65 @@ struct SSHConnectionSheet: View {
 
     private var connectionForm: some View {
         Form {
-            if isEmbedded && !profileStore.profiles.isEmpty {
-                Picker("Connection", selection: Binding(
-                    get: { editingProfileID },
-                    set: { id in
-                        if let profile = profileStore.profiles.first(where: { $0.id == id }) {
-                            apply(profile)
-                        } else {
-                            apply(SSHConnectionProfile(name: "", host: ""))
-                            editingProfileID = nil
-                        }
-                    }
-                )) {
-                    Text("New Connection").tag(nil as UUID?)
-                    ForEach(profileStore.profiles) { profile in
-                        Text(profile.name).tag(Optional(profile.id))
-                    }
-                }
-                .disabled(isConnecting)
-            }
-            if !isEmbedded && !profileStore.profiles.isEmpty {
-                Section("Saved connections") {
-                    ForEach(profileStore.profiles) { profile in
-                        HStack(spacing: 8) {
-                            Button {
-                                apply(profile)
-                            } label: {
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(profile.name)
-                                        .fontWeight(.medium)
-                                    Text(profile.destination)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-
-                            if editingProfileID == profile.id {
-                                Image(systemName: "checkmark")
-                                    .foregroundStyle(Color.accentColor)
-                            }
-
-                            Button(role: .destructive) {
-                                deleteSavedProfile(profile)
-                            } label: {
-                                Image(systemName: "trash")
-                            }
-                            .buttonStyle(.borderless)
-                        }
-                        .disabled(isConnecting)
-                    }
-                }
-            }
-
             Section("Connection") {
-                TextField("Host or SSH config alias", text: $host)
+                TextField("Host", text: $host)
                     .focused($focusedField, equals: .host)
                     .disabled(isConnecting)
 
-                TextField("User (optional)", text: $user)
+                TextField("User", text: $user)
                     .disabled(isConnecting)
 
                 TextField("Port", text: $port)
                     .disabled(isConnecting)
             }
 
-            Section("Authentication") {
-                Picker("Method", selection: $authenticationStyle) {
-                    ForEach(AuthenticationStyle.allCases) { style in
-                        Text(style.title).tag(style)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .disabled(isConnecting)
-
+            Section {
                 HStack {
-                    TextField("Identity file (optional)", text: $identityPath)
+                    TextField("Identity File", text: $identityPath)
                         .disabled(isConnecting)
                     Spacer()
                     openFileURL
                 }
 
                 if authenticationStyle == .password {
-                    SecureField("Password or key passphrase", text: $password)
+                    SecureField("Password or Key", text: $password)
                         .disabled(isConnecting)
-
-                    Text("The secret is discarded as soon as the shared SSH connection authenticates.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                } else {
-                    Text("Uses the selected identity, SSH config, and your running agent.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    Toggle("Save in Keychain", isOn: $rememberPassword)
+                        .disabled(isConnecting)
                 }
-
+            } header: {
+                if #available(macOS 27.0, *) {
+                    Picker("Authentication", selection: $authenticationStyle) {
+                        ForEach(AuthenticationStyle.allCases) { style in
+                            Text(style.title).tag(style)
+                        }
+                    }
+                    .buttonSizing(.flexible)
+                    .labelsHidden()
+                    .pickerStyle(.tabs)
+                    .controlSize(.large)
+                    .disabled(isConnecting)
+                } else {
+                    Picker("Authentication", selection: $authenticationStyle) {
+                        ForEach(AuthenticationStyle.allCases) { style in
+                            Text(style.title).tag(style)
+                        }
+                    }
+                    .buttonSizing(.flexible)
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .controlSize(.large)
+                    .disabled(isConnecting)
+                }
+            } footer: {
                 if !identityPathIsValid {
                     Label("The identity file does not exist.", systemImage: "exclamationmark.triangle.fill")
                         .font(.caption)
                         .foregroundStyle(Color.red)
-                }
-            }
-
-            Section("Workspace") {
-                TextField("Remote root (optional)", text: $remoteRoot)
-                    .disabled(isConnecting)
-
-                Text("Leave the workspace blank to open the remote home directory.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
-            Section("Save") {
-                Toggle("Save this connection", isOn: $saveProfile)
-                    .disabled(isConnecting)
-                if authenticationStyle == .password {
-                    Toggle("Remember password in Keychain", isOn: $rememberPassword)
-                        .disabled(isConnecting || !saveProfile)
+                } else {
+                    Text(footerNote)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
                 }
             }
 
@@ -250,44 +192,35 @@ struct SSHConnectionSheet: View {
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
+        .background(AppTheme.shared.sidePaneBackground)
+        .foregroundStyle(AppTheme.shared.foreground)
+        .tint(AppTheme.shared.accent)
     }
 
     private var actions: some View {
         HStack(spacing: 10) {
-            Text(footerNote)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-
-            Spacer()
-
-            if case .ssh = windowSession.location {
-                Button("Disconnect") {
-                    connectionTask?.cancel()
-                    windowSession.disconnectToLocal()
-                    dismiss()
-                }
-            }
-
             Button("Cancel", role: .cancel, action: cancel)
-
+                .tint(Color.clear)
+                .buttonStyle(.glass(.regular))
+                .controlSize(.large)
+            Spacer()
             Button(action: beginConnection) {
                 if isConnecting {
                     HStack(spacing: 6) {
                         ProgressView()
                             .controlSize(.small)
-                        Text("Connecting")
+                        Text("Testing")
                     }
                 } else {
-                    Text("Connect")
+                    Text("Test & Save")
                 }
             }
-            .buttonStyle(.borderedProminent)
-            .tint(Color.accentColor)
+            .buttonStyle(.glass(.regular))
+            .controlSize(.large)
             .disabled(!isValid || isConnecting)
             .keyboardShortcut(.defaultAction)
         }
-        .padding(16)
-        .background(AppTheme.shared.windowBackground)
+        .padding(.vertical, 6)
     }
 
     private var isValid: Bool {
@@ -332,9 +265,7 @@ struct SSHConnectionSheet: View {
         user = profile.user ?? ""
         port = profile.port.map(String.init) ?? "22"
         identityPath = profile.identityFile?.path ?? ""
-        remoteRoot = profile.remoteRoot ?? ""
         connectionError = nil
-        saveProfile = true
         if let savedPassword = profileStore.password(for: profile.id) {
             authenticationStyle = .password
             password = savedPassword
@@ -346,15 +277,12 @@ struct SSHConnectionSheet: View {
         }
     }
 
-    private func deleteSavedProfile(_ profile: SSHConnectionProfile) {
-        profileStore.delete(profile)
-        if editingProfileID == profile.id { editingProfileID = nil }
-    }
-
+    /// Opens a throwaway connection to prove the handshake (host key, auth,
+    /// a working remote shell), then saves the profile. The window's session
+    /// is never touched: the project folder is chosen in the New Project sheet.
     private func beginConnection() {
         guard let parsedPort else { return }
         let trimmedUser = user.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedRoot = remoteRoot.trimmingCharacters(in: .whitespacesAndNewlines)
         let profile = SSHConnectionProfile(
             id: editingProfileID ?? UUID(),
             name: trimmedHost,
@@ -362,45 +290,40 @@ struct SSHConnectionSheet: View {
             user: trimmedUser.isEmpty ? nil : trimmedUser,
             port: parsedPort == 22 ? nil : parsedPort,
             identityFile: identityFile,
-            remoteRoot: trimmedRoot.isEmpty ? nil : trimmedRoot
+            remoteRoot: nil
         )
-        if saveProfile {
-            let secret = (authenticationStyle == .password && rememberPassword) ? password : nil
-            profileStore.save(profile, password: secret)
-            editingProfileID = profile.id
-        }
         let authentication: SSHAuthentication = switch authenticationStyle {
         case .keyOrAgent:
             .keyOrAgent
         case .password:
             .password(password)
         }
+        let secret = (authenticationStyle == .password && rememberPassword) ? password : nil
 
         connectionError = nil
         isConnecting = true
         connectionTask = Task {
-            await windowSession.connect(
-                to: profile,
-                authentication: authentication
-            )
-            guard !Task.isCancelled else { return }
-
-            isConnecting = false
-            switch windowSession.state {
-            case .remote(let connectedProfile) where connectedProfile.id == profile.id:
-                onConnect()
-                if !isEmbedded { dismiss() }
-            case .failed(let failedProfile, let message) where failedProfile.id == profile.id:
-                connectionError = message
-            default:
-                connectionError = "The connection ended before the remote workspace became active."
+            let probe = SSHWorkspaceBackend(profile: profile, authentication: authentication)
+            defer { probe.disconnect() }
+            do {
+                try await probe.connect()
+                try Task.checkCancellation()
+            } catch {
+                guard !Task.isCancelled, !(error is CancellationError) else { return }
+                isConnecting = false
+                connectionError = error.localizedDescription
+                return
             }
+            isConnecting = false
+            profileStore.save(profile, password: secret)
+            editingProfileID = profile.id
+            onConnect(profile.id)
         }
     }
 
     private func cancel() {
         connectionTask?.cancel()
-        if let onCancel { onCancel() } else { dismiss() }
+        onCancel()
     }
 }
 

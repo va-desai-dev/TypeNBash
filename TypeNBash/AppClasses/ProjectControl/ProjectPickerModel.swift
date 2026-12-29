@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SwiftUI
 
 /// Owns project selection and temporary SSH browsing without changing the window.
 @MainActor
@@ -9,14 +10,20 @@ final class ProjectPickerModel {
     let session: WindowSession
     let profiles: SSHProfileStore
     enum SetupMode: String, CaseIterable, Identifiable {
-        case newFolder = "Create new folder"
-        case initializeFolder = "Initialize existing folder"
-        case openFolder = "Open existing folder"
+        case newFolder = "New Folder"
+        case openFolder = "Existing Folder"
         var id: Self { self }
     }
 
+    /// The typed parts of the New Project form, kept by the router so they
+    /// survive a detour through SSH setup (which rebuilds the form).
+    struct Draft: Equatable {
+        var name = ""
+        var directoryPath = ""
+        var setupMode = SetupMode.newFolder
+    }
+
     var setupMode = SetupMode.openFolder
-    var outputDirectory = "output"
     var name = ""
     var directoryPath = ""
     var selectedProfileID: UUID?
@@ -53,6 +60,16 @@ final class ProjectPickerModel {
     var canOpen: Bool {
         !directoryPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isBusy
             && (setupMode != .newFolder || !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
+
+    var draft: Draft {
+        Draft(name: name, directoryPath: directoryPath, setupMode: setupMode)
+    }
+
+    func apply(_ draft: Draft) {
+        name = draft.name
+        directoryPath = draft.directoryPath
+        setupMode = draft.setupMode
     }
 
     func locationChanged() {
@@ -117,6 +134,34 @@ final class ProjectPickerModel {
         guard let id = project.sshProfileID else { return "This Mac" }
         return availableProfiles.first(where: { $0.id == id })?.destination ?? "Missing SSH connection"
     }
+    @ViewBuilder
+    func labelView(for project: Project) -> some View {
+        if let id = project.sshProfileID {
+            if let available = availableProfiles.first(where: { $0.id == id })?.destination {
+                Text(available)
+                    .fontWeight(.semibold)
+                    .textCase(.uppercase)
+                    .font(.footnote)
+                    .foregroundStyle(Color.purple)
+            } else {
+                Text("Missing Host")
+                    .fontWeight(.semibold)
+                    .textCase(.uppercase)
+                    .font(.footnote)
+                    .foregroundStyle(Color.red)
+            }
+        }
+    }
+
+    func projIconTint(for project: Project) -> Color {
+        guard let id = project.sshProfileID else { return Color.gray }
+        if (availableProfiles.first(where: { $0.id == id }) != nil) {
+            return Color.purple
+        } else {
+            return Color.red
+        }
+    }
+
 
     func openSaved(_ project: Project, completion: @escaping () -> Void) {
         if selectedProfileID != project.sshProfileID {
@@ -125,32 +170,24 @@ final class ProjectPickerModel {
         }
         name = project.name
         directoryPath = project.directoryPath
-        open(project, mode: .openFolder, completion: completion)
+        open(mode: .openFolder, completion: completion)
     }
 
     func saveAndOpen(completion: @escaping () -> Void) {
         guard canOpen else { return }
-        var project = store.project(atDirectory: directoryPath, sshProfileID: selectedProfileID)
-            ?? store.makeProject(directoryPath: directoryPath, name: name, sshProfileID: selectedProfileID)
-        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmedName.isEmpty { project.name = trimmedName }
-        open(project, mode: setupMode, completion: completion)
+        open(mode: setupMode, completion: completion)
     }
 
-    private func open(_ project: Project, mode: SetupMode, completion: @escaping () -> Void) {
-        run { [self] in
+    private func open(mode: SetupMode, completion: @escaping () -> Void) {
+        let input = directoryPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        let projectName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        run { [self, selectedProfileID] in
             #if APP_STORE
-            guard project.isLocal else { throw AgentFailure("SSH workspaces are not yet supported in this build.") }
+            guard selectedProfileID == nil else { throw AgentFailure("SSH workspaces are not yet supported in this build.") }
             #endif
             var folderGrant: WorkspaceFolderGrant?
-            var opened = project
-            let backend = project.sshProfileID == nil ? nil : try await remoteBackend()
+            let backend = selectedProfileID == nil ? nil : try await remoteBackend()
             let fileSystem: any WorkspaceFileSystem = backend?.fileSystem ?? LocalWorkspaceFileSystem()
-            // A definition can also be opened by entering its path in the picker.
-            let opensDefinition = project.directoryPath.hasSuffix("/" + ProjectManifest.filename)
-            let input = opensDefinition
-                ? URL(fileURLWithPath: project.directoryPath).deletingLastPathComponent().path
-                : project.directoryPath
             var root = if let backend {
                 try await backend.resolveRemotePath(input)
             } else {
@@ -160,41 +197,24 @@ final class ProjectPickerModel {
             folderGrant = try WorkspaceFolderAuthorization.acquire(root)
             #endif
             try Task.checkCancellation()
-            if mode == .newFolder {
-                let entries = try await fileSystem.contentsOfDirectory(at: root, includingHiddenFiles: true)
-                try Task.checkCancellation()
-                let folderName = project.name.trimmingCharacters(in: .whitespacesAndNewlines)
-                try ProjectManifest.validateFolderName(folderName)
-                guard !entries.contains(where: { $0.url.lastPathComponent == folderName }) else {
-                    throw ProjectSetupError.invalid("A file or folder named ‘\(folderName)’ already exists. Choose another name or open that folder.")
+            switch mode {
+            case .newFolder:
+                guard !projectName.isEmpty, projectName != ".", projectName != "..",
+                      !projectName.contains("/"), !projectName.contains("\\"), !projectName.contains("\0") else {
+                    throw ProjectError.invalidFolderName
                 }
-                // Validate all settings before creating any files.
-                try ProjectManifest(name: folderName, outputDirectory: outputDirectory).validate()
-                root.appendPathComponent(folderName, isDirectory: true)
+                root.appendPathComponent(projectName, isDirectory: true)
                 try await fileSystem.createDirectory(at: root)
-            }
-            var manifest = try await ProjectManifest.load(in: root, fileSystem: fileSystem)
-            if opensDefinition, manifest == nil {
-                throw ProjectSetupError.invalid("No project definition exists at this path.")
-            }
-            if mode != .openFolder {
-                guard manifest == nil else {
-                    throw ProjectSetupError.invalid("This folder already has a project definition. Use Open existing folder.")
-                }
-                let definition = ProjectManifest(name: project.name, outputDirectory: outputDirectory)
-                try await definition.create(in: root, fileSystem: fileSystem)
-                manifest = definition
+            case .openFolder:
+                // Verify access before replacing the current workspace.
+                _ = try await fileSystem.contentsOfDirectory(at: root, includingHiddenFiles: false)
             }
             try Task.checkCancellation()
-            opened.directoryPath = root.path(percentEncoded: false)
-            if let existing = store.project(atDirectory: opened.directoryPath, sshProfileID: opened.sshProfileID) {
-                opened = existing
-            } else if mode == .newFolder {
-                opened = store.makeProject(directoryPath: opened.directoryPath, name: project.name, sshProfileID: project.sshProfileID)
-            }
-            opened.manifest = manifest
-            opened.name = manifest?.name ?? project.name
-            if let backend, let id = project.sshProfileID {
+            let path = root.path(percentEncoded: false)
+            var opened = store.project(atDirectory: path, sshProfileID: selectedProfileID)
+                ?? store.makeProject(directoryPath: path, sshProfileID: selectedProfileID)
+            if !projectName.isEmpty { opened.name = projectName }
+            if let backend, let id = selectedProfileID {
                 try session.openRemoteProject(opened, backend: backend, root: root)
                 ownsBackend = false
                 browsingBackend = nil

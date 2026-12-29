@@ -74,7 +74,6 @@ struct CanvasView<Content: View, Sidebar: View, Inspector: View, ExportControl: 
                 .listItemTint(Color.accentColor)
                 .frame(maxHeight: .infinity, alignment: .topLeading)
                 .navigationSplitViewColumnWidth(min: 250, ideal: 280)
-                .background(theme.sidePaneBackground)
         } detail: {
             content
                 .navigationSplitViewColumnWidth(min: 400, ideal: 650)

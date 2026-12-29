@@ -35,6 +35,10 @@ struct ProjectWorkspaceView: View {
     @State private var selectedTab: SidebarTabs = .files
     @State private var sidebarPanel: SidebarPanels = .navigation
     @State private var showingAgentChat = false
+    @State private var highlightedGitFile: String?
+
+    @State private var clickedCommit = false
+    @State private var clickedPush = false
 
 
     init(session: WindowSession) {
@@ -63,6 +67,20 @@ struct ProjectWorkspaceView: View {
         return nil
     }
 
+    /// Shows the editor's path, or on the Source Control tab the path of the
+    /// highlighted change, resolved through the comparison's repository root.
+    private var filePathBar: some View {
+        FilePathBar(model: session.fileBrowser, session: editorSession,
+                    tab: selectedTab, pane: sidebarPanel,
+                    showingContent: activeAgentSession != nil,
+                    diff: git.diff, highlightedGitFile: highlightedGitFile) {
+            if let activeAgentSession {
+                AgentChatHeader(session: activeAgentSession)
+            }
+        }
+        .unavailableWhileDisconnected(isDisconnected)
+    }
+
     private var canvas: some View {
         CanvasView(
             windowSession: session,
@@ -87,15 +105,11 @@ struct ProjectWorkspaceView: View {
                     .frame(maxWidth: .infinity, minHeight: 120, maxHeight: .infinity)
                 } header: {
                     if canvasDiff == nil && !showsBrowser {
-                        FilePathBar(model: session.fileBrowser, session: editorSession, showingContent: activeAgentSession != nil) {
-                            if let activeAgentSession {
-                                AgentChatHeader(session: activeAgentSession)
-                            }
-                        }
-                        .unavailableWhileDisconnected(isDisconnected)
+                        filePathBar
                     } else if let canvasDiff {
-                        PaneBar(showsDivider: true, isTransparent: true) {
-                            GitDiffHeaderItems(model: canvasDiff)
+                        VStack(spacing: 0) {
+                            filePathBar
+                            GitDiffHeaderItems(model: canvasDiff, sourceModel: git.status)
                         }
                     }
                 } footer: {
@@ -128,7 +142,7 @@ struct ProjectWorkspaceView: View {
                     switch sidebarPanel {
                         case .navigation:
                             NavigationSidebar(session: session, git: git, search: search,
-                                              selectedTab: $selectedTab, hideConsole: $hideConsole)
+                                              selectedTab: $selectedTab, hideConsole: $hideConsole, higlightedGitFile: $highlightedGitFile)
                         case .agents:
                             AgentsSidebar(agent: session.agent) { showingAgentChat = true }
                     }
@@ -181,12 +195,10 @@ struct ProjectWorkspaceView: View {
                 .disabled(isDisconnected)
             },
             exportControl: {
-                Button {
-                    git.showsSheet = true
-                } label: {
-                    Label("Source Control", image: "vault.symbols.2")
+                ControlGroup {
+                    Button("Commit Changes", systemImage: "arrow.up.circle.dotted") { clickedCommit = true }
+                    Button("Push Changes", systemImage: "arrow.up.circle") { clickedPush = true }
                 }
-                .help("Source control for this project")
                 .disabled(isDisconnected)
             },
             panel: $sidebarPanel,

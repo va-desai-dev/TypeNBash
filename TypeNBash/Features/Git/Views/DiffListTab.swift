@@ -33,15 +33,26 @@ enum RepoDisclosureItems: String, CaseIterable, Sendable, Hashable, Identifiable
 }
 
 
+/// A sidebar row's identity. The same path can be both committed and
+/// still edited, so a row is keyed by its section as well as its path.
+struct GitDiffListID: Hashable {
+    let scope: GitDiffScope
+    let path: String
+}
+
 struct GitDiffFileList: View {
     /// The list shares the comparison's model rather than owning one, so
     /// selecting a row expands the corresponding file card.
     let model: GitDiffModel
-    @State private var highlightedFile: String?
+    @State private var highlightedFiles: Set<GitDiffListID> = []
+    @State private var showsUncommitted = true
+    /// Commit sections start closed, so their files load only when opened.
+    @State private var openCommits: Set<String> = []
     let selection: DiffListTab
     /// Owned by `GitWorkspace` rather than the Repositories list, which is
     /// rebuilt on every tab switch, so expansion and selection survive the trip.
     let refs: GitRefsModel
+    let control: SourceControlModel
 
     var body: some View {
         Group {
@@ -53,10 +64,192 @@ struct GitDiffFileList: View {
         }
     }
 
+    var changeList: some View {
+        List(selection: $highlightedFiles) {
+            Section {
+                DisclosureGroup(isExpanded: $showsUncommitted) {
+                    rows(in: .uncommitted)
+                } label: {
+                    HStack(spacing: 8) {
+                        FileTypeIconView(
+                            icon: .init(glyph: .custom("pack/plusminus.rectangle.portrait")),
+                            symbolStyle: Color.blue,
+                            renderingMode: .original
+                        )
+                        .padding(.leading, 4)
+                        Text("Uncommitted Changes")
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .fontWeight(.semibold)
+                        Spacer()
+                        Text("\(model.visibleFiles(in: .uncommitted).count)")
+                            .bold()
+                            .foregroundStyle(AppTheme.shared.secondary)
+                    }
+                    .frame(height: 24)
+                    .contentShape(Rectangle())
+                }
+            } header: {
+                if let snapshot = control.snapshot {
+                    HStack(spacing: 4) {
+                        Text(refs.directory.lastPathComponent)
+                            .bold()
+                        Text(snapshot.branch)
+                    }
+                    .font(.headline)
+                    .foregroundStyle(AppTheme.shared.secondary)
+                } else {
+                    Text(refs.directory.lastPathComponent)
+                        .font(.headline)
+                        .bold()
+                        .foregroundStyle(AppTheme.shared.secondary)
+                }
+            }
+            if !model.commits.isEmpty {
+                Section {
+                    ForEach(model.commits) { commit in
+                        DisclosureGroup(isExpanded: isOpen(commit)) {
+                            commitRows(commit)
+                        } label: {
+                            GitCommitHeader(commit: commit)
+                        }
+                    }
+                } header: {
+                    Text("Commits")
+                        .font(.headline)
+                        .bold()
+                        .foregroundStyle(AppTheme.shared.secondary)
+                }
+            }
+        }
+        .contextMenu(forSelectionType: GitDiffListID.self) { selectedIDs in
+            // Staging only applies to the working tree; committed rows are skipped.
+            let paths = Set(selectedIDs.filter { $0.scope == .uncommitted }.map(\.path))
+            let files = model.visibleFiles(in: .uncommitted).filter { paths.contains($0.path) }
+            if !files.isEmpty {
+                Button(files.count == 1 ? "Stage Changes in \(files[0].label)" : "Stage Changes in \(files.count) files") {
+                    Task {
+                        for file in files where !file.staged {
+                            await control.run(.stage(file.id))
+                        }
+                    }
+                }
+                .disabled(files.allSatisfy(\.staged))
+
+                Button(files.count == 1 ? "Unstage Changes in \(files[0].label)" : "Unstage Changes in \(files.count) files") {
+                    Task {
+                        for file in files where !file.unstaged {
+                            await control.run(.unstage(file.id))
+                        }
+                    }
+                }
+                .disabled(files.allSatisfy(\.unstaged))
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .listStyle(.sidebar)
+        .onChange(of: highlightedFiles) { oldSelection, newSelection in
+            if let id = newSelection.subtracting(oldSelection).first ?? newSelection.first,
+               model.visibleFiles(in: id.scope).contains(where: { $0.path == id.path }) {
+                model.select(id.path, in: id.scope)
+            }
+        }
+        .onChange(of: currentID, initial: true) { _, id in
+            // Keep the pane's commit visible in the list.
+            if case .commit(let commit)? = id?.scope { openCommits.insert(commit) }
+            if let id, model.visibleFiles(in: id.scope).contains(where: { $0.path == id.path }) {
+                if !highlightedFiles.contains(id) { highlightedFiles = [id] }
+            } else if id == nil {
+                highlightedFiles.removeAll()
+            }
+        }
+    }
+
+    /// The pane's selection, as the row that shows it.
+    private var currentID: GitDiffListID? {
+        model.selectedPath.map { GitDiffListID(scope: model.scope, path: $0) }
+    }
+
+    private func isOpen(_ commit: GitUnpushedCommit) -> Binding<Bool> {
+        Binding(
+            get: { openCommits.contains(commit.id) },
+            set: { open in
+                if open { openCommits.insert(commit.id) } else { openCommits.remove(commit.id) }
+            }
+        )
+    }
+
+    /// A commit's files, or a placeholder that loads them on first open.
+    @ViewBuilder
+    private func commitRows(_ commit: GitUnpushedCommit) -> some View {
+        let scope = GitDiffScope.commit(commit.id)
+        if model.lists[scope] != nil {
+            rows(in: scope)
+        } else if model.failedLists.contains(scope) {
+            Text("Couldn’t list this commit’s files.")
+                .foregroundStyle(.secondary)
+        } else {
+            ProgressView()
+                .controlSize(.small)
+                .task { await model.loadFiles(in: scope) }
+        }
+    }
+
+    private func rows(in scope: GitDiffScope) -> some View {
+        ForEach(model.visibleFiles(in: scope)) { file in
+            let id = GitDiffListID(scope: scope, path: file.path)
+            HStack(spacing: 8) {
+                FileTypeIconView(
+                    icon: file.icon,
+                    symbolStyle: Color.accentColor,
+                    renderingMode: highlightedFiles.contains(id) ? .template : .original
+                )
+                Text(file.label)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .strikethrough(file.status == .deleted)
+                Spacer()
+                model.badgeView(for: file, in: scope)
+            }
+            .frame(height: 24)
+            .contentShape(Rectangle())
+            .tag(id)
+        }
+    }
+}
+
+/// A commit section's title: its summary, with the short ID beside it.
+private struct GitCommitHeader: View {
+    let commit: GitUnpushedCommit
+
+    var body: some View {
+        HStack(spacing: 8) {
+            FileTypeIconView(
+                icon: .init(glyph: .custom("pack/commit.rectangle.portrait")),
+                symbolStyle: Color.yellow,
+                renderingMode: .original
+            )
+            .padding(.leading, 4)
+            Text("Commit: \(commit.shortID)")
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .fontWeight(.semibold)
+            Spacer()
+            Text("\(commit.date.formatted(date: .abbreviated, time: .shortened))")
+                .fontWeight(.semibold)
+                .foregroundStyle(AppTheme.shared.secondary)
+        }
+        .frame(height: 24)
+        .contentShape(Rectangle())
+        .help("\(commit.shortID) · \(commit.author) · \(commit.date.formatted(date: .abbreviated, time: .shortened))")
+    }
+}
+
+extension GitDiffModel {
     /// Filled when the change is staged, outlined when it is only in the
     /// working tree, and both — a faint fill inside the outline — when
     /// part of it is staged.
-    func badgeView(for file: GitDiffFile) -> some View {
+    func badgeView(for file: GitDiffFile, in listScope: GitDiffScope? = nil) -> some View {
         let shape = RoundedRectangle(cornerRadius: 3, style: .continuous)
         let accent = file.status.color
         let fill = !file.staged ? 0 : file.unstaged ? 0.3 : 0.7
@@ -68,52 +261,7 @@ struct GitDiffFileList: View {
                 if file.unstaged { shape.strokeBorder(accent, lineWidth: 1.5) }
             }
             .contentShape(Rectangle())
-            .help(badgeHelp(for: file))
-    }
-
-    func badgeHelp(for file: GitDiffFile) -> String {
-        let stage = switch (file.staged, file.unstaged) {
-        case _ where model.scope == .committed: "Committed, not pushed"
-        case (true, true): "Partially staged"
-        case (true, false): "Staged"
-        default: "Not staged"
-        }
-        return "\(file.tipMessage) · \(stage)"
-    }
-
-    var changeList: some View {
-        List(selection: $highlightedFile) {
-            ForEach(model.visibleFiles) { file in
-                HStack(spacing: 8) {
-                    FileTypeIconView(
-                        icon: file.icon,
-                        symbolStyle: Color.accentColor,
-                        renderingMode: highlightedFile == file.id ? .template : .original
-                    )
-                    Text(file.label)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .strikethrough(file.status == .deleted)
-                    Spacer()
-                    badgeView(for: file)
-                }
-                .frame(height: 24)
-                .contentShape(Rectangle())
-                .tag(file.id)
-                .onTapGesture(count: 1) {
-                    // Highlight locally at once, like `FileBrowserList`, then
-                    // load the diff; `onChange(of: model.selectedPath)` below
-                    // keeps the highlight in sync if the model picks another file.
-                    highlightedFile = file.id
-                    model.select(file.path)
-                }
-            }
-        }
-        .scrollContentBackground(.hidden)
-        .listStyle(.sidebar)
-        .onChange(of: model.selectedPath, initial: true) { _, value in
-            highlightedFile = value
-        }
+            .help(badgeHelp(for: file, in: listScope))
     }
 }
 

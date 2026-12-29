@@ -17,14 +17,24 @@ struct EntryView: View {
     var body: some View {
         ZStack {
             if router.route == .sshSetup {
-                SSHConnectionSheet(windowSession: router.session, profileStore: router.profiles,
-                                   onConnect: router.setupCompleted, isEmbedded: true,
-                                   initialProfile: router.selectedSSHProfile, onCancel: router.cancelSetup)
+                SSHConnectionSheet(
+                    profileStore: router.profiles,
+                    onConnect: router.connectionSaved,
+                    initialProfile: router.selectedSSHProfile,
+                    onCancel: router.cancelSetup
+                )
             } else if router.route == .projectSetup {
-                ProjectCreationSheet(windowSession: router.session, profileStore: router.profiles,
-                                     store: router.projects.store, onOpen: router.setupCompleted,
-                                     isEmbedded: true, onCancel: router.cancelSetup,
-                                     initialProfileID: router.selectedSSHProfileID)
+                ProjectCreationSheet(
+                    windowSession: router.session,
+                    profileStore: router.profiles,
+                    store: router.projects.store,
+                    addNewSSH: router.addSSHHost(keeping:),
+                    onOpen: router.setupCompleted,
+                    isEmbedded: true,
+                    onCancel: router.cancelSetup,
+                    initialProfileID: router.selectedSSHProfileID,
+                    initialDraft: router.projectDraft
+                )
             } else {
                 StartupDashboardView(router: router)
             }
@@ -41,7 +51,7 @@ struct EntryView: View {
                 windows.pendingSSHSetup = false
                 fresh.newSSHConnection()
             }
-            else if windows.creatingNewProject {
+            if windows.creatingNewProject {
                 windows.creatingNewProject = false
                 fresh.newProject()
             }
@@ -88,45 +98,92 @@ struct StartupDashboardView: View {
             }
             .padding(.top, 32)
 
-            Picker("Location", selection: $router.startupLocation) {
-                ForEach(AppRouter.StartupLocation.allCases) { location in
-                    Text(location.rawValue).tag(location)
-                }
-            }
-            .controlSize(.extraLarge)
-            .labelsHidden()
-            .pickerStyle(.segmented)
-            .disabled(router.projects.isBusy)
-
-            VStack(spacing: 12) {
-                HStack {
-                    Text("Projects")
-                        .font(.headline)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    if router.startupLocation == .ssh {
-                        Button("New Connection", systemImage: "plus", action: router.newSSHConnection)
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                            .disabled(router.projects.isBusy)
+            VStack(alignment: .leading, spacing: 12) {
+                if router.projects.isBusy {
+                    VStack(spacing: 4) {
+                        HStack {
+                            Text("Initializing")
+                                .font(.title2)
+                                .foregroundStyle(.primary)
+                                .bold()
+                            Spacer()
+                            Button { router.projects.cancel() } label: {
+                                Text("Cancel")
+                            }
+                            .tint(Color.clear)
+                            .buttonStyle(.glass(.regular))
+                            .controlSize(.large)
+                        }
+                        ProgressView().progressViewStyle(.linear)
+                    }
+                } else {
+                    HStack {
+                        Text("Recents")
+                            .font(.title2)
+                            .foregroundStyle(.primary)
+                            .bold()
+                        Spacer()
+                        Button("New Project", action: router.newProject)
+                            .tint(Color.clear)
+                            .buttonStyle(.glass(.regular))
+                            .controlSize(.large)
                     }
                 }
-                .frame(height: 24)
-                List(router.recentProjects) { project in
-                    Button { router.openProject(project) } label: {
-                        RecentItemRow(
-                            title: project.name,
-                            path: "\(router.projects.label(for: project)) · \(project.directoryPath)",
-                            isSelected: router.selectedProjectID == project.id
-                        )
-                        .contentShape(Rectangle())
+                List {
+                    Section {
+                        ForEach(router.localProjects) { project in
+                            Button { router.openProject(project) } label: {
+                                RecentItemRow(
+                                    title: project.name,
+                                    isSelected: router.selectedProjectID == project.id,
+                                    path: router.projects.labelView(for: project),
+                                    symbol: router.projectRowIcon(project)
+                                )
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .help("Open \(project.name)")
+                            .listRowSeparator(.hidden)
+                        }
+                    } header: {
+                        Text("Local")
+                            .font(.body)
+                            .bold()
+                            .foregroundStyle(Color.primary)
                     }
-                    .buttonStyle(.plain)
-                    .help("Open \(project.name)")
-                    .listRowSeparator(.hidden)
+                    Section {
+                        ForEach(router.remoteProjects) { project in
+                            Button { router.openProject(project) } label: {
+                                RecentItemRow(
+                                    title: project.name,
+                                    isSelected: router.selectedProjectID == project.id,
+                                    path: router.projects.labelView(for: project),
+                                    symbol: router.projectRowIcon(project)
+                                )
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .help("Open \(project.name)")
+                            .listRowSeparator(.hidden)
+                        }
+                    } header: {
+                        Text("Remote")
+                            .font(.body)
+                            .bold()
+                            .foregroundStyle(Color.primary)
+                    }
+                }
+                .safeAreaBar(edge: .bottom) {
+                    if let error = router.projects.error {
+                        Text(error)
+                            .font(.subheadline)
+                            .foregroundStyle(Color(NSColor.systemRed))
+                            .bold()
+                            .textSelection(.enabled)
+                            .padding(12)
+                    }
                 }
                 .listStyle(.plain)
-                .background(Color(.controlBackgroundColor))
                 .clipShape(RoundedRectangle(cornerRadius: 12))
                 .overlay {
                     if router.recentProjects.isEmpty {
@@ -139,43 +196,29 @@ struct StartupDashboardView: View {
                 }
                 .disabled(router.projects.isBusy)
             }
-
-            if let error = router.projects.error {
-                Text(error).font(.caption).foregroundStyle(.red).textSelection(.enabled)
-            }
-            HStack {
-                Button("New Project", action: router.newProject)
-                    .disabled(router.projects.isBusy)
-                if router.projects.isBusy {
-                    ProgressView().controlSize(.small)
-                    Button("Cancel", role: .cancel) { router.projects.cancel() }
-                }
-            }
         }
         .padding(.horizontal, 20)
         .padding(.bottom, 20)
         .frame(width: 420, height: 780)
-        .background(AppTheme.shared.windowBackground)
+        .background(AppTheme.shared.sidePaneBackground)
     }
 
 }
 
-struct RecentItemRow: View {
+struct RecentItemRow<I: View, T: View>: View {
     let title: String
-    let path: String
     let isSelected: Bool
-    var symbol = "doc.text.fill"
+    let path: T
+    var symbol: I
 
     var body: some View {
         HStack {
-            Image(systemName: symbol)
-                .foregroundStyle(.blue)
+            symbol
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .fontWeight(.medium)
-                Text(path)
-                    .font(.caption)
-                    .foregroundStyle(isSelected ? .white.opacity(0.8) : .secondary)
+                    .font(.headline)
+                    .fontWeight(.bold)
+                path
             }
             Spacer()
             Image(systemName: "chevron.right")
@@ -192,7 +235,6 @@ struct RecentItemRow: View {
 
 
 struct UpdateButton: View {
-
 
     var body: some View {
         HStack(spacing: 12) {

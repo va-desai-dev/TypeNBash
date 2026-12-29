@@ -25,8 +25,6 @@ struct Project: Identifiable, Codable, Hashable, Sendable {
     /// `nil` marks a project on this Mac.
     var sshProfileID: UUID?
     var lastOpened: Date
-    /// Reloaded from disk on open; nil denotes an ordinary folder workspace.
-    var manifest: ProjectManifest?
 
     init(
         id: UUID = UUID(),
@@ -65,10 +63,13 @@ enum ProjectTarget {
 }
 
 enum ProjectError: LocalizedError {
+    case invalidFolderName
     case missingConnection(projectName: String)
 
     var errorDescription: String? {
         switch self {
+        case .invalidFolderName:
+            "Enter a single folder name. Avoid path separators and the names “.” and “..”."
         case .missingConnection(let projectName):
             "“\(projectName)” opens over a saved connection that no longer exists."
         }

@@ -13,8 +13,6 @@ struct GitDiffView: View {
                 if showsFooter {
                     PaneBar(edge: .bottom) {
                         GitDiffStatusLabel(model: model)
-                        Spacer()
-                        Text("Read-only · − Removed / + Added")
                     }
                 }
             }
@@ -44,11 +42,11 @@ struct DiffComparisons: View {
     private var comparison: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                if let result = shownResult {
+                if shownResult != nil {
                     // File heights vary from one header to thousands of lines.
                     // Measure the cards here and defer long patches in GitDiffLines.
                     VStack(spacing: 8) {
-                        ForEach(result.files) { file in
+                        ForEach(model.shownFiles) { file in
                             GitDiffFileCard(file: file, model: model)
                         }
                     }
@@ -59,24 +57,33 @@ struct DiffComparisons: View {
             .onChange(of: model.selectedPath, initial: true) { _, path in
                 if let path { proxy.scrollTo(path, anchor: .top) }
             }
-            .backgroundStyle(AppTheme.shared.windowBackground)
+            .background(AppTheme.shared.windowBackground)
         }
     }
 
     @ViewBuilder private var diffEmptyOverlay: some View {
         // Only the first load covers the pane; later ones keep the list up.
-        if model.isLoading && shownResult == nil {
-            ProgressView("Loading changes…")
+        ScrollView {
+            if model.isLoading && shownResult == nil {
+                ProgressView("Loading changes…")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let error = model.errorMessage {
+                ContentUnavailableView("Comparison unavailable", systemImage: "exclamationmark.triangle",
+                                       description: Text(error))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if let error = model.errorMessage {
-            ContentUnavailableView("Comparison unavailable", systemImage: "exclamationmark.triangle",
-                                   description: Text(error))
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if shownResult == nil {
-            ContentUnavailableView("Changes", systemImage: "arrow.left.arrow.right",
-                                   description: Text(model.result?.message ?? "Select a changed file."))
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if shownResult == nil {
+                ContentUnavailableView("Changes", systemImage: "arrow.left.arrow.right",
+                                       description: Text(model.result?.message ?? "Select a changed file."))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if model.shownFiles.isEmpty {
+                ContentUnavailableView("No \(model.stageFilter.rawValue) Changes",
+                                       systemImage: "line.3.horizontal.decrease",
+                                       description: Text("Stage or unstage files, or pick another filter."))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
         }
+        .scrollContentBackground(.hidden)
+        .background(AppTheme.shared.windowBackground)
     }
 
     private var shownResult: GitDiffResult? {
@@ -102,20 +109,25 @@ private struct GitDiffFileCard: View {
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(.secondary)
                         .frame(width: 12)
-
-                    Text(file.label)
-                        .strikethrough(file.status == .deleted)
-                        .font(.headline.weight(.medium))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-
+                    HStack(spacing: 8) {
+                        FileTypeIconView(
+                            icon: file.icon,
+                            symbolStyle: Color.accentColor,
+                            renderingMode: .original
+                        )
+                        Text(file.label)
+                            .strikethrough(file.status == .deleted)
+                            .font(.headline.weight(.medium))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
                     Spacer()
-
                     if isExpanded, let preview, !preview.rows.isEmpty {
                         Text("\(preview.rows.count) lines")
                             .font(.system(size: 11))
                             .foregroundStyle(.tertiary)
                     }
+                    model.badgeView(for: file)
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 10)
@@ -175,53 +187,44 @@ struct GitDiffStatsLabel: View {
     let model: GitDiffModel
     var body: some View {
         let stats = model.result?.stats ?? GitDiffStats()
-        Text("+ \(stats.insertions, format: .number)")
-            .foregroundStyle(Color.diffAdded)
-            .font(.headline.bold())
-            .lineLimit(1)
-        Text("- \(stats.deletions, format: .number)")
-            .foregroundStyle(Color.diffRemoved)
-            .lineLimit(1)
-            .font(.headline.bold())
+        HStack(alignment: .center, spacing: 6) {
+            Text("+ \(stats.insertions, format: .number)")
+                .foregroundStyle(Color.diffAdded)
+                .font(.headline.bold())
+                .lineLimit(1)
+            Text("- \(stats.deletions, format: .number)")
+                .foregroundStyle(Color.diffRemoved)
+                .lineLimit(1)
+                .font(.headline.bold())
+        }
     }
 }
 
-/// Shown only for a branch with an upstream; otherwise there is just the
-/// Uncommitted list.
+/// Filters the comparison pane to staged, unstaged, or all uncommitted
+/// changes. Filtering is local to the model; staging itself stays on the
+/// Stage/Unstage buttons.
 struct GitDiffScopePicker: View {
-    let model: GitDiffModel
+    @Bindable var model: GitDiffModel
 
     var body: some View {
-        if model.result?.hasUpstream == true {
-            picker
+        if #available(macOS 27.0, *) {
+            picker.pickerStyle(.tabs)
+        } else {
+            picker.pickerStyle(.segmented)
         }
     }
 
-    @ViewBuilder
     private var picker: some View {
-        if #available(macOS 27.0, *) {
-            Picker("Compare", selection: Binding(get: { model.scope }, set: model.setScope)) {
-                ForEach(GitDiffScope.allCases) {
-                    Text($0.rawValue)
-                        .font(.body)
-                        .tag($0)
-                }
+        Picker("Show", selection: $model.stageFilter) {
+            ForEach(FileStatuses.allCases) {
+                Text($0.rawValue)
+                    .font(.body)
+                    .tag($0)
             }
-            .labelsHidden()
-            .pickerStyle(.tabs)
-            .controlSize(.large)
-        } else {
-            Picker("Compare", selection: Binding(get: { model.scope }, set: model.setScope)) {
-                ForEach(GitDiffScope.allCases) {
-                    Text($0.rawValue)
-                        .font(.body)
-                        .tag($0)
-                }
-            }
-            .labelsHidden()
-            .pickerStyle(.segmented)
-            .controlSize(.large)
         }
+        .labelsHidden()
+        .controlSize(.large)
+        .disabled(model.scope != .uncommitted)
     }
 }
 
@@ -230,16 +233,68 @@ struct GitDiffScopePicker: View {
 /// The comparison's header: totals on the left, the scope picker centred.
 struct GitDiffHeaderItems: View {
     let model: GitDiffModel
+    @Bindable var sourceModel: SourceControlModel
+
 
     var body: some View {
-        GitDiffStatsLabel(model: model)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        GitDiffScopePicker(model: model)
-            .frame(maxWidth: .infinity, alignment: .center)
-        Spacer()
-            .frame(maxWidth: .infinity)
+        PaneBar(showsDivider: true, isTransperent: true) {
+            gitIdentityLabel(remote: sourceModel.account, local: sourceModel)
+            Spacer()
+            ControlGroup {
+                if sourceModel.stageablePaths.isEmpty {
+                    Button("Unstage All") {
+                        Task { await sourceModel.unstageAll() }
+                    }
+                    .disabled(sourceModel.unstagablePaths.isEmpty)
+                } else {
+                    Button("Stage All") {
+                        Task { await sourceModel.stageAll() }
+                    }
+                    .disabled(sourceModel.stageablePaths.isEmpty)
+                }
+                Button("Commit") {
+                    Task { await sourceModel.run(.commit(sourceModel.commitMessage)) }
+                }
+                .disabled(!sourceModel.canCommit)
+            }
+            .controlGroupStyle(.navigation)
+        } accessory: {
+            PaneBar(showsDivider: true, isTransperent: true) {
+                TextField("Commit message", text: $sourceModel.commitMessage, axis: .vertical)
+                    .padding(.vertical, 6)
+                    .lineLimit(2...4)
+                    .textFieldStyle(.plain)
+                    .disabled(sourceModel.isBusy || sourceModel.account.isBusy)
+            } accessory: {
+                PaneBar(showsDivider: true, isTransparent: true) {
+                    GitDiffStatsLabel(model: model)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    GitDiffScopePicker(model: model)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                    Spacer()
+                        .frame(maxWidth: .infinity)
+                }
+            }
+        }
     }
 }
+
+
+@ViewBuilder
+func gitIdentityLabel(remote: GitHubAccountModel, local: SourceControlModel) -> some View {
+    if local.remote == nil, let identity = local.effectiveIdentity {
+        Label("\(identity.name) <\(identity.email)>", systemImage: "person.crop.circle.badge.checkmark")
+    } else if let login = remote.login {
+        Label("GitHub · \(login)", systemImage: "person.crop.circle.badge.checkmark")
+    } else {
+        ControlGroup {
+            Button("Set Commit Identity", action: local.editIdentity)
+                .disabled(local.isBusy || local.account.isBusy)
+        }
+        .controlGroupStyle(.navigation)
+    }
+}
+
 
 /// The comparison's status-bar items.
 struct GitDiffStatusItems: View {
@@ -247,7 +302,5 @@ struct GitDiffStatusItems: View {
 
     var body: some View {
         GitDiffStatusLabel(model: model)
-        Spacer()
-        Text("Read-only · − Removed / + Added")
     }
 }

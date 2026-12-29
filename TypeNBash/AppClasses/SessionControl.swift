@@ -262,43 +262,6 @@ final class WindowSession {
         return activeProject.localDirectoryURL
     }
 
-    /// Shared destination for future export actions. Created only when an export asks for it.
-    func prepareProjectOutputDirectory() async throws -> URL {
-        guard let project = activeProject else {
-            throw ProjectSetupError.invalid("Open a project before exporting project files.")
-        }
-        let name = project.manifest?.outputDirectory ?? "output"
-        try ProjectManifest.validateFolderName(name)
-        let root = rootDirectory
-        let currentBackend = backend
-        let generation = terminalGeneration
-        let target = root.appendingPathComponent(name, isDirectory: true)
-        let entries = try await currentBackend.fileSystem.contentsOfDirectory(at: root, includingHiddenFiles: true)
-        try Task.checkCancellation()
-        guard generation == terminalGeneration, activeProject?.id == project.id else { throw CancellationError() }
-        if let existing = entries.first(where: { $0.url.lastPathComponent == name }) {
-            guard existing.isDirectory else { throw ProjectSetupError.invalid("The output path is already a file.") }
-        } else {
-            try await currentBackend.fileSystem.createDirectory(at: target)
-        }
-        let resolvedRoot: URL
-        let resolvedTarget: URL
-        if let remote = currentBackend as? SSHWorkspaceBackend {
-            resolvedRoot = try await remote.resolveRemotePath(root.path)
-            resolvedTarget = try await remote.resolveRemotePath(target.path)
-        } else {
-            resolvedRoot = root.resolvingSymlinksInPath()
-            resolvedTarget = target.resolvingSymlinksInPath()
-        }
-        guard resolvedTarget.pathComponents.starts(with: resolvedRoot.pathComponents),
-              resolvedTarget.pathComponents.count > resolvedRoot.pathComponents.count else {
-            throw ProjectSetupError.invalid("The output folder must resolve inside the project directory.")
-        }
-        try Task.checkCancellation()
-        guard generation == terminalGeneration, activeProject?.id == project.id else { throw CancellationError() }
-        return resolvedTarget
-    }
-
     func streamTelemetry(to monitor: SystemMonitor) async {
         switch location {
         case .local:

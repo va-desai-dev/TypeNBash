@@ -16,8 +16,10 @@ struct PaneBar<Content: View, Accessory: View>: View {
     /// Which side of the content the bar sits on; the divider faces the content.
     let edge: VerticalEdge
     let spacing: CGFloat?
+    let vspacing: CGFloat?
     let showsDivider: Bool
     let isTransparent: Bool
+    var background: BackgroundFill = .main
     let alignment: HorizontalAlignment
     /// Drawn along the divider while non-nil; 0...1.
     let progress: Double?
@@ -26,20 +28,28 @@ struct PaneBar<Content: View, Accessory: View>: View {
     /// Each one draws its own trailing divider.
     let accessory: Accessory
 
+    enum BackgroundFill {
+        case sidepane, main
+    }
+
     init(
         edge: VerticalEdge = .top,
         spacing: CGFloat? = 8,
+        vspacing: CGFloat? = 0,
         showsDivider: Bool = true,
         progress: Double? = nil,
         isTransperent: Bool = false,
+        background: BackgroundFill = .main,
         alignment: HorizontalAlignment = .leading,
         @ViewBuilder content: () -> Content,
         @ViewBuilder accessory: () -> Accessory
     ) {
         self.edge = edge
         self.spacing = spacing
+        self.vspacing = vspacing
         self.showsDivider = showsDivider
         self.isTransparent = isTransperent
+        self.background = background
         self.alignment = alignment
         self.progress = progress
         self.content = content()
@@ -47,7 +57,7 @@ struct PaneBar<Content: View, Accessory: View>: View {
     }
 
     var body: some View {
-        VStack(alignment: alignment, spacing: 0) {
+        VStack(alignment: alignment, spacing: vspacing) {
             if edge == .bottom && showsDivider {
                 Divider().opacity(0.5)
             }
@@ -68,7 +78,14 @@ struct PaneBar<Content: View, Accessory: View>: View {
             }
             accessory
         }
-        .background(isTransparent ? Color.clear : AppTheme.shared.paneBackground)
+        .background(isTransparent ? Color.clear : backgroundFill(background))
+    }
+
+    private func backgroundFill(_ backgroundFill: BackgroundFill) -> Color {
+        switch backgroundFill {
+            case .sidepane: return AppTheme.shared.sidePaneBackground
+            case .main: return AppTheme.shared.card
+        }
     }
 
     @ViewBuilder
@@ -90,17 +107,21 @@ extension PaneBar where Accessory == EmptyView {
     init(
         edge: VerticalEdge = .top,
         spacing: CGFloat? = 8,
+        vspacing: CGFloat? = 0,
         showsDivider: Bool = true,
         isTransparent: Bool = false,
+        background: BackgroundFill = .main,
         alignment: HorizontalAlignment = .leading,
         progress: Double? = nil,
         @ViewBuilder content: () -> Content
     ) {
         self.init(edge: edge,
                   spacing: spacing,
+                  vspacing: vspacing,
                   showsDivider: showsDivider,
                   progress: progress,
                   isTransperent: isTransparent,
+                  background: background,
                   alignment: alignment,
                   content: content) { EmptyView() }
     }

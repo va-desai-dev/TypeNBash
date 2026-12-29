@@ -4,13 +4,23 @@ import SwiftUI
 internal import URLUtils
 
 /// Uncommitted is everything since HEAD, staged or not — staging is per file,
-/// so each row's badge shows it. Committed is what a push would send, and
-/// only exists for a branch that tracks an upstream.
-nonisolated enum GitDiffScope: String, CaseIterable, Identifiable, Sendable {
-    case uncommitted = "UNCOMMITTED", committed = "COMMITTED"
+/// so each row's badge shows it. A commit scope is one unpushed commit
+/// against its first parent, keyed by its full object ID.
+nonisolated enum GitDiffScope: Hashable, Identifiable, Sendable {
+    case uncommitted
+    case commit(String)
     var id: Self { self }
-    var leftTitle: String { self == .committed ? "Upstream" : "HEAD" }
-    var rightTitle: String { self == .committed ? "HEAD" : "Working Tree (saved files)" }
+    var isCommit: Bool { if case .commit = self { true } else { false } }
+}
+
+/// A commit on the current branch that its upstream doesn't have yet.
+nonisolated struct GitUnpushedCommit: Identifiable, Hashable, Sendable {
+    /// The full object ID.
+    let id: String
+    let summary: String
+    let author: String
+    let date: Date
+    var shortID: String { String(id.prefix(7)) }
 }
 
 /// How a file changed. Both loaders — libgit2 locally, `git diff
@@ -92,6 +102,9 @@ nonisolated struct GitDiffStats: Sendable {
 }
 
 nonisolated struct GitDiffResult: Sendable {
+    /// The repository's working tree. Every file path below is relative to
+    /// it, which needn't be the project folder the diff was requested from.
+    let root: URL
     let files: [GitDiffFile]
     let selectedPath: String?
     let rows: [GitDiffRow]
@@ -100,6 +113,20 @@ nonisolated struct GitDiffResult: Sendable {
     /// Whether the branch tracks an upstream. Without one, a Committed request
     /// loads Uncommitted instead.
     var hasUpstream = false
+}
+
+extension GitDiffResult {
+    /// `path` as the repository-relative form diff files are keyed by. An
+    /// absolute path inside `root` is made relative by path components, so
+    /// `..`, `.` and trailing slashes don't defeat the match; anything else is
+    /// assumed to already be relative and passes through.
+    nonisolated static func relativePath(_ path: String, in root: URL) -> String {
+        guard path.hasPrefix("/") else { return path }
+        let rootParts = root.standardizedFileURL.pathComponents
+        let parts = URL(filePath: path).standardizedFileURL.pathComponents
+        guard parts.count > rootParts.count, parts.starts(with: rootParts) else { return path }
+        return parts.dropFirst(rootParts.count).joined(separator: "/")
+    }
 }
 
 actor GitDiffService {
@@ -117,10 +144,8 @@ actor GitDiffService {
             tree = object
         }
         defer { git_tree_free(tree) }
-        let baseTree = upstreamBaseTree(in: repo)
-        defer { git_tree_free(baseTree) }
-        let hasUpstream = baseTree != nil
-        let scope = hasUpstream ? requestedScope : .uncommitted
+        let hasUpstream = upstreamTip(in: repo) != nil
+        let scope = requestedScope
         var options = git_diff_options()
         guard git_diff_options_init(&options, UInt32(GIT_DIFF_OPTIONS_VERSION)) == 0 else { throw GitDiffError.failed }
         options.flags = GIT_DIFF_INCLUDE_UNTRACKED.rawValue | GIT_DIFF_RECURSE_UNTRACKED_DIRS.rawValue
@@ -130,8 +155,15 @@ actor GitDiffService {
         var diff: OpaquePointer?
         let status: Int32
         switch scope {
-        case .uncommitted: status = git_diff_tree_to_workdir_with_index(&diff, repo, tree, &options)
-        case .committed: status = git_diff_tree_to_tree(&diff, repo, baseTree, tree, &options)
+        case .uncommitted:
+            status = git_diff_tree_to_workdir_with_index(&diff, repo, tree, &options)
+        case .commit(let id):
+            let (parentTree, commitTree) = try trees(ofCommit: id, in: repo)
+            defer {
+                git_tree_free(parentTree)
+                git_tree_free(commitTree)
+            }
+            status = git_diff_tree_to_tree(&diff, repo, parentTree, commitTree, &options)
         }
         guard status == 0, let diff else { throw GitDiffError.failed }
         defer { git_diff_free(diff) }
@@ -166,30 +198,27 @@ actor GitDiffService {
             }
             let stage = stages[path]
             files.append(GitDiffFile(path: path, oldPath: oldPath, status: status,
-                                     staged: stage?.staged ?? (scope == .committed),
+                                     staged: stage?.staged ?? scope.isCommit,
                                      unstaged: stage?.unstaged ?? (scope == .uncommitted)))
             indices[path] = index
         }
         files.sort { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
-        let relativeSelection = selectedPath.map { path in
-            let prefix = root.path + "/"
-            return path.hasPrefix(prefix) ? String(path.dropFirst(prefix.count)) : path
-        }
+        let relativeSelection = selectedPath.map { GitDiffResult.relativePath($0, in: root) }
         let selection = relativeSelection.flatMap { indices[$0] == nil ? nil : $0 } ?? files.first?.path
         guard let selection, let index = indices[selection] else {
-            return GitDiffResult(files: files, selectedPath: nil, rows: [], message: "No changes in this comparison.",
+            return GitDiffResult(root: root, files: files, selectedPath: nil, rows: [], message: "No changes in this comparison.",
                                  stats: stats, hasUpstream: hasUpstream)
         }
         var patch: OpaquePointer?
         guard git_patch_from_diff(&patch, diff, index) == 0 else { throw GitDiffError.failed }
         defer { git_patch_free(patch) }
         guard let patch else {
-            return GitDiffResult(files: files, selectedPath: selection, rows: [], message: "No text preview for this change.",
+            return GitDiffResult(root: root, files: files, selectedPath: selection, rows: [], message: "No text preview for this change.",
                                  stats: stats, hasUpstream: hasUpstream)
         }
         let delta = git_patch_get_delta(patch)!.pointee
         if delta.flags & GIT_DIFF_FLAG_BINARY.rawValue != 0 {
-            return GitDiffResult(files: files, selectedPath: selection, rows: [],
+            return GitDiffResult(root: root, files: files, selectedPath: selection, rows: [],
                                  message: "Binary or large file. Text comparison is limited to 2 MB per file.",
                                  stats: stats, hasUpstream: hasUpstream)
         }
@@ -241,30 +270,79 @@ actor GitDiffService {
             flush()
         }
         flush()
-        return GitDiffResult(files: files, selectedPath: selection, rows: rows,
+        return GitDiffResult(root: root, files: files, selectedPath: selection, rows: rows,
                              message: truncated ? "Preview limited to 20,000 lines." : rows.isEmpty ? "No textual changes (file metadata or conflict)." : nil,
                              stats: stats, hasUpstream: hasUpstream)
     }
 
-    /// The tree where the branch and its upstream diverged, so Committed is
-    /// exactly what a push would send — upstream commits fetched but not yet
-    /// merged don't show up reversed. Nil without an upstream.
-    private func upstreamBaseTree(in repo: OpaquePointer) -> OpaquePointer? {
-        var head: OpaquePointer?
-        var upstream: OpaquePointer?
-        defer {
-            git_object_free(head)
-            git_object_free(upstream)
+    /// Commits a push would send — on HEAD but not its upstream — newest
+    /// first, capped at `limit`. Empty without an upstream or before the
+    /// first commit.
+    func unpushedCommits(directory: URL, limit: Int = 100) throws -> [GitUnpushedCommit] {
+        let root = try SourceControlService.repositoryRoot(in: directory)
+        guard git_libgit2_init() >= 0 else { throw GitDiffError.failed }
+        defer { git_libgit2_shutdown() }
+        var repo: OpaquePointer?
+        guard git_repository_open(&repo, root.path) == 0, let repo else { throw GitDiffError.failed }
+        defer { git_repository_free(repo) }
+        guard git_repository_head_unborn(repo) != 1, var upstream = upstreamTip(in: repo) else { return [] }
+        var walk: OpaquePointer?
+        guard git_revwalk_new(&walk, repo) == 0, let walk else { throw GitDiffError.failed }
+        defer { git_revwalk_free(walk) }
+        git_revwalk_sorting(walk, GIT_SORT_TOPOLOGICAL.rawValue | GIT_SORT_TIME.rawValue)
+        guard git_revwalk_push_head(walk) == 0, git_revwalk_hide(walk, &upstream) == 0 else { throw GitDiffError.failed }
+        var commits: [GitUnpushedCommit] = []
+        var oid = git_oid()
+        while commits.count < limit, git_revwalk_next(&oid, walk) == 0 {
+            var commit: OpaquePointer?
+            guard git_commit_lookup(&commit, repo, &oid) == 0, let commit else { continue }
+            defer { git_commit_free(commit) }
+            let author = git_commit_author(commit)?.pointee
+            commits.append(GitUnpushedCommit(
+                id: Self.hex(oid),
+                summary: git_commit_summary(commit).map { String(cString: $0) } ?? "",
+                author: author?.name.map { String(cString: $0) } ?? "",
+                date: Date(timeIntervalSince1970: TimeInterval(git_commit_time(commit)))
+            ))
         }
-        for spec in upstreamCandidates(in: repo) where git_revparse_single(&upstream, repo, spec) == 0 { break }
-        guard git_revparse_single(&head, repo, "HEAD") == 0, let head, let upstream else { return nil }
-        var base = git_oid()
-        guard git_merge_base(&base, repo, git_object_id(head), git_object_id(upstream)) == 0 else { return nil }
+        return commits
+    }
+
+    /// A commit's first parent's tree and its own. A root commit has no
+    /// parent, so the left side is nil and libgit2 compares it to empty.
+    private func trees(ofCommit id: String, in repo: OpaquePointer) throws -> (OpaquePointer?, OpaquePointer?) {
+        var oid = git_oid()
         var commit: OpaquePointer?
-        guard git_commit_lookup(&commit, repo, &base) == 0, let commit else { return nil }
+        guard git_oid_fromstr(&oid, id) == 0, git_commit_lookup(&commit, repo, &oid) == 0, let commit else {
+            throw GitDiffError.failed
+        }
         defer { git_commit_free(commit) }
         var tree: OpaquePointer?
-        return git_commit_tree(&tree, commit) == 0 ? tree : nil
+        guard git_commit_tree(&tree, commit) == 0 else { throw GitDiffError.failed }
+        var parentTree: OpaquePointer?
+        var parent: OpaquePointer?
+        if git_commit_parentcount(commit) > 0, git_commit_parent(&parent, commit, 0) == 0, let parent {
+            defer { git_commit_free(parent) }
+            _ = git_commit_tree(&parentTree, parent)
+        }
+        return (parentTree, tree)
+    }
+
+    /// The commit the branch would be pushed against, from the first of
+    /// `upstreamCandidates` that resolves. Nil without one.
+    private func upstreamTip(in repo: OpaquePointer) -> git_oid? {
+        for spec in upstreamCandidates(in: repo) {
+            var object: OpaquePointer?
+            guard git_revparse_single(&object, repo, spec + "^{commit}") == 0, let object else { continue }
+            defer { git_object_free(object) }
+            return git_object_id(object).pointee
+        }
+        return nil
+    }
+
+    private static func hex(_ oid: git_oid) -> String {
+        var oid = oid
+        return git_oid_tostr_s(&oid).map { String(cString: $0) } ?? ""
     }
 
     /// What the branch would be pushed against, most specific first: its

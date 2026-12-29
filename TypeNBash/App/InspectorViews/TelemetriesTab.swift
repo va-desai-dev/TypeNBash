@@ -182,70 +182,166 @@ struct StorageMonitorView: View {
     }
 }
 
-
-
 struct CPUMonitorView: View {
     @ObservedObject var monitor: SystemMonitor
+    var graphHeight: CGFloat = 96
 
-    func cpuColor(for percentage: Int) -> Color {
-        let percentage = monitor.cpuUsage
-        if percentage < 30 {
-            return .green
-        } else if percentage < 70 {
-            return .yellow
-        } else {
-            return .red
+    private var currentUsage: Double {
+        let raw = monitor.history.first?.usage ?? Double(monitor.cpuUsage)
+        return raw.isFinite ? min(max(raw, 0), 100) : 0
+    }
+
+    private var statusColor: Color {
+        switch monitor.cpuUsage {
+        case ..<10: return .blue
+        case 10..<30: return .green
+        case 30..<70: return .yellow
+        case 70..<90: return .orange
+        default: return .red
         }
     }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
+            // Top Header
+            HStack(alignment: .firstTextBaseline) {
                 Label("PROCESSOR", systemImage: "cpu")
                     .font(.subheadline)
                     .bold()
+
                 Spacer()
-                Text(String(format: "%.1f%%", monitor.history.first?.usage ?? 0.0))
-                    .font(.subheadline)
-                    .bold()
-                    .foregroundStyle(cpuColor(for: monitor.cpuUsage))
+
+                Text(String(format: "%.1f%%", currentUsage))
+                    .font(.system(.title3, design: .rounded).weight(.bold))
+                    .monospacedDigit()
+                    .foregroundStyle(statusColor)
             }
-            Chart(monitor.history) { sample in
-                AreaMark(
-                    x: .value("Seconds Ago", -sample.secondsAgo),
-                    y: .value("CPU Load", sample.usage)
-                )
-                .interpolationMethod(.catmullRom)
-                .foregroundStyle(
-                    LinearGradient(
-                        colors: [.accentColor.opacity(0.3), .accentColor.opacity(0.0)],
-                        startPoint: .top,
-                        endPoint: .bottom
+
+            // Graph + Y-Axis Row
+            HStack(alignment: .top, spacing: 6) {
+                // Y-Axis pinned to exact top, center, and bottom of graphHeight
+                ZStack(alignment: .trailing) {
+                    Text("100%")
+                        .frame(maxHeight: .infinity, alignment: .top)
+                    Text("50%")
+                        .frame(maxHeight: .infinity, alignment: .center)
+                    Text("0%")
+                        .frame(maxHeight: .infinity, alignment: .bottom)
+                }
+                .font(.system(size: 9, weight: .medium, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(.tertiary)
+                .frame(height: graphHeight)
+
+                // Graph + X-Axis Column
+                VStack(spacing: 4) {
+                    SmoothTelemetryGraph(
+                        samples: monitor.history.reversed().map(\.usage),
+                        accent: statusColor
                     )
-                )
-                LineMark(
-                    x: .value("Seconds Ago", -sample.secondsAgo),
-                    y: .value("CPU Load", sample.usage)
-                )
-                .interpolationMethod(.catmullRom)
-                .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round))
-                .foregroundStyle(.blue)
-            }
-            .frame(maxHeight: .infinity)
-            .chartXAxis {
-                AxisMarks(values: [-9, -6, -3, 0]) { value in
-                    AxisGridLine()
-                    if let seconds = value.as(Int.self) {
-                        AxisValueLabel("\(abs(seconds))s ago")
+                    .frame(height: graphHeight)
+
+                    // X-Axis Seconds Elapsed Labels
+                    HStack {
+                        Text("-9s")
+                        Spacer()
+                        Text("-6s")
+                        Spacer()
+                        Text("-3s")
+                        Spacer()
+                        Text("Now")
                     }
+                    .font(.system(size: 9, weight: .medium, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(.tertiary)
                 }
             }
-            .chartYAxis {
-                AxisMarks(position: .leading)
-            }
-            .animation(.linear(duration: 0.2), value: monitor.history.map { $0.id })
         }
     }
 }
+
+
+
+struct SmoothTelemetryGraph: View {
+    let samples: [Double]
+    let accent: Color
+
+    var body: some View {
+        Canvas { context, size in
+            let valid = samples.map { $0.isFinite ? min(max($0, 0), 100) : 0 }
+            guard size.width > 0, size.height > 0 else { return }
+
+            // 1. Subtle 50% center reference line
+            var midGrid = Path()
+            midGrid.move(to: CGPoint(x: 0, y: size.height * 0.5))
+            midGrid.addLine(to: CGPoint(x: size.width, y: size.height * 0.5))
+            context.stroke(
+                midGrid,
+                with: .color(.white.opacity(0.08)),
+                style: StrokeStyle(lineWidth: 1, dash: [3, 3])
+            )
+
+            guard valid.count > 1 else { return }
+
+            // 2. Compute points with minimal padding so 0% and 100% align with labels
+            let padY: CGFloat = 2
+            let usableH = size.height - (padY * 2)
+            let stepX = size.width / CGFloat(valid.count - 1)
+
+            let points: [CGPoint] = valid.enumerated().map { idx, val in
+                CGPoint(
+                    x: CGFloat(idx) * stepX,
+                    y: padY + usableH * (1 - CGFloat(val / 100.0))
+                )
+            }
+
+            // 3. Smooth cubic Bezier path
+            var linePath = Path()
+            linePath.move(to: points[0])
+            for i in 1..<points.count {
+                let prev = points[i - 1]
+                let curr = points[i]
+                let midX = (prev.x + curr.x) / 2
+                linePath.addCurve(
+                    to: curr,
+                    control1: CGPoint(x: midX, y: prev.y),
+                    control2: CGPoint(x: midX, y: curr.y)
+                )
+            }
+
+            // 4. Gradient area under curve
+            var fillPath = linePath
+            fillPath.addLine(to: CGPoint(x: size.width, y: size.height))
+            fillPath.addLine(to: CGPoint(x: 0, y: size.height))
+            fillPath.closeSubpath()
+
+            context.fill(
+                fillPath,
+                with: .linearGradient(
+                    Gradient(colors: [accent.opacity(0.35), accent.opacity(0.02)]),
+                    startPoint: .zero,
+                    endPoint: CGPoint(x: 0, y: size.height)
+                )
+            )
+
+            // 5. Crisp line + live endpoint indicator dot
+            context.stroke(
+                linePath,
+                with: .color(accent),
+                style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round)
+            )
+
+            if let last = points.last {
+                let glowRect = CGRect(x: last.x - 5, y: last.y - 5, width: 10, height: 10)
+                let dotRect = CGRect(x: last.x - 2.5, y: last.y - 2.5, width: 5, height: 5)
+                context.fill(Path(ellipseIn: glowRect), with: .color(accent.opacity(0.35)))
+                context.fill(Path(ellipseIn: dotRect), with: .color(.white))
+            }
+        }
+    }
+}
+
+
 
 struct RAMBreakdownView: View {
     @ObservedObject var monitor: SystemMonitor

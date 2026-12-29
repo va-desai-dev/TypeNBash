@@ -378,6 +378,27 @@ final class FileTreeModel {
         if Self.key(folder) == Self.key(directory) || expanded.contains(Self.key(folder)) { load(folder) }
     }
 
+    // MARK: Folder lookups
+
+    /// A folder's entries as the tree has them on screen, kept current by the
+    /// filesystem's watch. Nil for a folder that isn't shown; ask `entries(in:)`.
+    /// Observable, so a view reading it updates when the listing changes.
+    func cachedEntries(in folder: URL) -> [Entry]? {
+        let key = Self.key(folder)
+        return watched.contains(key) ? listings[key] : nil
+    }
+
+    /// A folder's entries for path navigation outside the tree, such as the
+    /// jump bar's menus. Read through the workspace filesystem, so an SSH
+    /// host's folders resolve the same as local ones, with the tree's
+    /// hidden-file setting and sort order. A folder on screen answers from its
+    /// listing; any other is read fresh, since only watched listings stay current.
+    func entries(in folder: URL) async throws -> [Entry] {
+        if let cached = cachedEntries(in: folder) { return cached }
+        let contents = try await fileSystem.contentsOfDirectory(at: folder, includingHiddenFiles: showsHiddenFiles)
+        return sorted(contents)
+    }
+
     // MARK: Loading
 
     /// Re-reads the root and every expanded folder on screen, keeping what's

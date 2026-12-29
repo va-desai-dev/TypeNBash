@@ -18,14 +18,13 @@ final class SSHWorkspaceFileSystem: WorkspaceFileSystem {
 
     /// The scripts the helper runs by name; each also runs alone as `python3 -c`.
     private enum Script: String, CaseIterable {
-        case list, read, write, createFile, mkdir, remove, move, search, editorGitBaseline, find, agent
+        case list, read, write, mkdir, remove, move, search, editorGitBaseline, find, agent
 
         var source: String {
             switch self {
                 case .list: SSHWorkspaceFileSystem.listScript
                 case .read: SSHWorkspaceFileSystem.readScript
                 case .write: SSHWorkspaceFileSystem.writeScript
-                case .createFile: SSHWorkspaceFileSystem.createFileScript
                 case .mkdir: SSHWorkspaceFileSystem.mkdirScript
                 case .remove: SSHWorkspaceFileSystem.removeScript
                 case .move: SSHWorkspaceFileSystem.moveScript
@@ -113,10 +112,6 @@ final class SSHWorkspaceFileSystem: WorkspaceFileSystem {
     /// Agent workspace tools; `AgentRemoteWorkspaceAccess` owns the arguments.
     func agentWorkspace(_ arguments: [String], input: Data? = nil) async throws -> Data {
         try await run(.agent, arguments, input: input)
-    }
-
-    func createFile(_ data: Data, at url: URL) async throws {
-        _ = try await run(.createFile, [url.path], input: data)
     }
 
     // One level only, like local. An existing name raises, which fails the request.
@@ -246,12 +241,6 @@ final class SSHWorkspaceFileSystem: WorkspaceFileSystem {
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
-    """#
-
-    static let createFileScript = #"""
-    import sys
-    with open(sys.argv[1], "xb") as file:
-        file.write(sys.stdin.buffer.read())
     """#
 
     static let mkdirScript = #"""

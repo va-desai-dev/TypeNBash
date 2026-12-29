@@ -50,24 +50,11 @@ struct MacColumnRowButton<MenuItems: View>: View {
                 }
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 10)
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(isSelected ? Color(NSColor.controlColor) : Color.clear)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(
-                        isSelected ? Color.foreground : Color.accentColor,
-                        lineWidth: 1
-                    )
-            )
             .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
-        .listRowSeparator(.hidden)
-        .listRowBackground(Color.clear)
+        .listRowSeparator(.visible)
         .buttonStyle(.plain)
         .contextMenu {
             menuItems()

@@ -10,17 +10,40 @@ import ColorCode
 struct FilePathBar<Content: View>: View {
     let model: FileBrowserModel
     let session: EditorSession
+    let tab: SidebarTabs
+    let pane: SidebarPanels
+
     let showingContent: Bool
+    /// The Source Control comparison, which resolves `highlightedGitFile`
+    /// (a repository-relative path) to its location in the tree.
+    let diff: GitDiffModel?
+    let highlightedGitFile: String?
     @ViewBuilder var content: Content
     @Environment(\.colorScheme) private var colorScheme
+    /// Listings for the trail's folders the tree doesn't have on screen, read
+    /// through its filesystem so SSH folders fill the menus too.
+    @State private var folderEntries: [URL: [FileTreeModel.Entry]] = [:]
 
-    /// The open file and each folder above it, root first. Built as URLs, not a
+    private var treeRoot: URL {
+        (model.tree.navigationRoot ?? model.tree.directory).standardizedFileURL
+    }
+
+    /// The highlighted change as a real tree URL, so the Git bar's segments
+    /// reveal and list the same folders the Files tab does.
+    private var gitFile: URL? {
+        guard let highlightedGitFile else { return nil }
+        return diff?.url(for: highlightedGitFile)
+    }
+
+    /// `file` and each folder above it, root first. Built as URLs, not a
     /// joined string, so every level stays a real location the tree can reveal.
     /// Stops at the project root (or the tree's folder outside a project), so the
-    /// bar reads `Project › Sources › File.swift` rather than `/Users/…`.
-    private var segments: [URL] {
-        let root = (model.tree.navigationRoot ?? model.tree.directory).standardizedFileURL
-        guard let file = model.selectedFile?.standardizedFileURL else {
+    /// bar reads `Project › Sources › File.swift` rather than `/Users/…`. A file
+    /// outside the root (a repository above the project) shows the root alone.
+    private func segments(for file: URL?) -> [URL] {
+        let root = treeRoot
+        guard let file = file?.standardizedFileURL,
+              file.pathComponents.starts(with: root.pathComponents) else {
             return [root]
         }
         var trail = [file]
@@ -36,37 +59,65 @@ struct FilePathBar<Content: View>: View {
 
 
     var body: some View {
-        if showingContent {
+        if pane == .agents {
             PaneBar(edge: .top, spacing: 6, showsDivider: true, isTransparent: true) {
                 content
             }
+        } else if tab == .git {
+            gitBar
         } else {
-            bar
+            mainbar
         }
     }
 
-    private var bar: some View {
-        let segments = segments
+    /// Path only: the editor's symbol outline, sticky header, and find bar
+    /// describe the open editor file, not the highlighted change.
+    private var gitBar: some View {
+        let file = gitFile
+        let segments = segments(for: file)
+        return PaneBar(edge: .top, spacing: 6, showsDivider: true, isTransparent: true) {
+            HStack {
+                ForEach(segments, id: \.self) { url in
+                    pathSegment(url, in: segments, isFile: file != nil && url == segments.last)
+                }
+            }
+            .task(id: MenuFolders(segments: segments, showsHidden: model.tree.showsHiddenFiles)) {
+                await loadMenuFolders(for: segments)
+            }
+        }
+        .lineLimit(1)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func pathSegment(_ url: URL, in segments: [URL], isFile: Bool) -> some View {
+        Menu {
+            menuContent(url)
+        } label: {
+            segment(url, isFile: isFile)
+        }
+        .menuIndicator(.hidden)
+        .menuStyle(.button)
+        .buttonStyle(
+            .navigator(
+                icon: "",
+                isFirst: url == segments.first,
+                isLast: url == segments.last))
+        .help(url.path)
+        .disabled(url == segments.first)
+    }
+
+    private var mainbar: some View {
+        let segments = segments(for: model.selectedFile)
         return PaneBar(edge: .top, spacing: 6, showsDivider: true, isTransperent: true) {
                 HStack {
                     ForEach(segments, id: \.self) { url in
                         let isFile = (model.selectedFile != nil && url == segments.last && !url.hasDirectoryPath)
-                        Menu {
-                            menuContent(url)
-                        } label: {
-                            segment(url, isFile: isFile)
-                        }
-                        .menuIndicator(.hidden)
-                        .menuStyle(.button)
-                        .buttonStyle(
-                            .navigator(
-                                icon: "",
-                                isFirst: url == segments.first,
-                                isLast: url == segments.last))
-                        .help(url.path)
-                        .disabled(url == segments.first)
+                        pathSegment(url, in: segments, isFile: isFile)
                     }
                     editorOutlineContent
+                }
+                .task(id: MenuFolders(segments: segments, showsHidden: model.tree.showsHiddenFiles)) {
+                    await loadMenuFolders(for: segments)
                 }
         } accessory: {
             EditorStickyHeaderBar(session: session)
@@ -112,16 +163,18 @@ struct FilePathBar<Content: View>: View {
     }
 
 
+    /// The segment's siblings: its parent folder's entries, from the tree's
+    /// on-screen listing when it has one, which stays current as files change.
     @ViewBuilder private func menuContent(_ url: URL) -> some View {
-        let parentDir = url.deletingLastPathComponent()
-        let items = directoryContents(of: parentDir)
+        let parent = url.deletingLastPathComponent().standardizedFileURL
+        let items = model.tree.cachedEntries(in: parent) ?? folderEntries[parent] ?? []
 
-        ForEach(items, id: \.self) { item in
-            let isFile = !item.hasDirectoryPath
+        ForEach(items) { item in
+            let isFile = !item.isDirectory
             Button {
-                reveal(item, isFile: isFile)
+                reveal(item.url, isFile: isFile)
             } label: {
-                menuSegment(item, isFile: isFile)
+                menuSegment(item.url, isFile: isFile)
                     .labelStyle(.titleAndIcon)
             }
         }
@@ -136,17 +189,23 @@ struct FilePathBar<Content: View>: View {
         }
     }
 
-
-    private func directoryContents(of directory: URL) -> [URL] {
-        let urls = (try? FileManager.default.contentsOfDirectory(
-            at: directory,
-            includingPropertiesForKeys: [.isDirectoryKey],
-            options: [.skipsHiddenFiles]
-        )) ?? []
-
-        return urls.sorted {
-            $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending
+    /// Reads, together, every folder a segment menu lists (each segment's
+    /// parent; the root's is never opened) that the tree isn't showing.
+    /// A folder that fails to list keeps an empty menu rather than a stale one.
+    private func loadMenuFolders(for segments: [URL]) async {
+        let tree = model.tree
+        let folders = segments.dropFirst()
+            .map { $0.deletingLastPathComponent().standardizedFileURL }
+            .filter { tree.cachedEntries(in: $0) == nil }
+        var loaded: [URL: [FileTreeModel.Entry]] = [:]
+        await withTaskGroup(of: (URL, [FileTreeModel.Entry]).self) { group in
+            for folder in Set(folders) {
+                group.addTask { (folder, (try? await tree.entries(in: folder)) ?? []) }
+            }
+            for await (folder, entries) in group { loaded[folder] = entries }
         }
+        guard !Task.isCancelled else { return }
+        folderEntries = loaded
     }
 
     private func customSegment(_ label: String) -> some View {
@@ -164,8 +223,7 @@ struct FilePathBar<Content: View>: View {
 
     @ViewBuilder
     private func segment(_ url: URL, isFile: Bool) -> some View {
-        let root = (model.tree.navigationRoot ?? model.tree.directory).standardizedFileURL
-        let isRoot = url.standardizedFileURL == root
+        let isRoot = url.standardizedFileURL == treeRoot
         Label {
             Text(url.lastPathComponent)
                 .foregroundStyle(AppTheme.shared.foreground)
@@ -345,6 +403,13 @@ final class StickyHeaderView: NSView {
             editor.scrollRangeToVisible(lineRange)
         }
     }
+}
+
+/// What the segment menus' listings depend on: reloading when the trail or the
+/// tree's hidden-file setting changes.
+private struct MenuFolders: Hashable {
+    let segments: [URL]
+    let showsHidden: Bool
 }
 
 private final class MenuIconCache {

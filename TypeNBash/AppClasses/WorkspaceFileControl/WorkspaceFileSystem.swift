@@ -42,7 +42,6 @@ protocol WorkspaceFileSystem: AnyObject {
     func editorGitBaseline(at url: URL) async throws -> String?
     func writeFile(_ data: Data, to url: URL) async throws
     func createDirectory(at url: URL) async throws
-    func createFile(_ data: Data, at url: URL) async throws
     /// Whether `deleteItem` moves to the Trash, so it can be put back. A
     /// filesystem with no Trash, such as an SSH host's, deletes for good.
     var movesDeletedItemsToTrash: Bool { get }
@@ -82,9 +81,6 @@ extension WorkspaceFileSystem {
     var folderChanges: AsyncStream<URL> { AsyncStream { $0.finish() } }
     func watch(_ folders: [URL]) {}
 
-    func createFile(_ data: Data, at url: URL) async throws {
-        throw WorkspaceFileSystemError.unsupported("This filesystem cannot create project definitions.")
-    }
     var movesDeletedItemsToTrash: Bool { false }
     func deleteItem(at url: URL) async throws {
         throw WorkspaceFileSystemError.unsupported("This filesystem cannot delete files.")
@@ -134,10 +130,6 @@ final class LocalWorkspaceFileSystem: WorkspaceFileSystem {
 
     func writeFile(_ data: Data, to url: URL) async throws {
         try data.write(to: url, options: .atomic)
-    }
-
-    func createFile(_ data: Data, at url: URL) async throws {
-        try data.write(to: url, options: .withoutOverwriting)
     }
 
     func findFiles(named query: String, under root: URL, includingHiddenFiles: Bool, limit: Int) async throws -> [WorkspaceFileEntry] {

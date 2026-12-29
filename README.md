@@ -57,8 +57,8 @@ TypeNBash brings a text editor, terminal, file browser, web browser for previews
 </tr>
 <tr>
 <td width="50%" valign="top">
-<h3>📂 Portable projects</h3>
-<p>Create a project, initialize an existing folder, or open a folder as it is. Managed project settings travel with the folder, keeping its name and output location together.</p>
+<h3>📂 Project folders</h3>
+<p>Create a folder or open an existing one on your Mac or over SSH. Give it a display name and reopen it from your recent projects.</p>
 </td>
 <td width="50%" valign="top">
 <h3>⑂ Git Tools</h3>
@@ -93,12 +93,7 @@ TypeNBash brings a text editor, terminal, file browser, web browser for previews
 <a id="privacy"></a>
 
 ## Storage & Security
-*Managed* projects use a small, project-relative file:
-| File | Contains |
-| :-- | :-- |
-| `.typenbash.json` | Project name and output-directory setting |
-
-Opening an ordinary folder does not require adding project metadata.
+TypeNBash saves project names, paths, SSH profile references and recent activity in your Mac’s app preferences. Opening a folder leaves its contents unchanged.
 
 **TypeNBash ensures a scope-limited, sandboxed** workflow for any features that involve writing directories and repositories. Agentic workflows are fully restricted to working directories, with you having complete control over permissions.
 

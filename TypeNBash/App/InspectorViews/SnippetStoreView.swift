@@ -16,35 +16,32 @@ struct SnippetsTab: View {
     @Binding var editing: Snippet?
 
     var body: some View {
-        Group {
+        List {
+            ForEach(store.snippets) { snippet in
+                MacColumnRowButton(
+                    action: { editing = snippet },
+                    name: snippet.name,
+                    placeholder: "Untitled Snippet",
+                    subtitle: snippet.code,
+                    isSelected: store.selectedSnippet == snippet.id) {
+                        Button("Run in Terminal") { run(snippet) }
+                            .disabled(snippet.commandLine == nil)
+                        Button("Copy") { copy(snippet) }
+                        Button("Edit…") { editing = snippet }
+                        Divider()
+                        Button("Delete", role: .destructive) { store.delete(snippet) }
+                    }
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .listStyle(.sidebar)
+        .overlay(alignment: .center) {
             if store.snippets.isEmpty {
                 ContentUnavailableView(
                     "No Snippets",
                     systemImage: "apple.terminal",
                     description: Text("Save commands you run often, then send them to the terminal.")
                 )
-            } else {
-                ScrollView {
-                    LazyVStack(spacing: 12) {
-                        ForEach(store.snippets) { snippet in
-                            MacColumnRowButton(
-                                action: { store.select(snippet.id) },
-                                name: snippet.name,
-                                placeholder: "Untitled Snippet",
-                                subtitle: snippet.code,
-                                isSelected: store.selectedSnippet == snippet.id) {
-                                    Button("Run in Terminal") { run(snippet) }
-                                        .disabled(snippet.commandLine == nil)
-                                    Button("Copy") { copy(snippet) }
-                                    Button("Edit…") { editing = snippet }
-                                    Divider()
-                                    Button("Delete", role: .destructive) { store.delete(snippet) }
-                                }
-                        }
-                    }
-                    .padding(8)
-                }
-                .scrollContentBackground(.hidden)
             }
         }
         .sheet(item: $editing) { snippet in
