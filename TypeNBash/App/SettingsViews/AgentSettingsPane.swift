@@ -6,22 +6,33 @@ struct AgentSettingsPane: View {
         Form {
             Section("Connection") {
                 Picker("Server", selection: $settings.preset) {
-                    ForEach(AgentConnectionPreset.allCases) { Text($0.title).tag($0) }
+                    ForEach(AgentConnectionPreset.allCases) {
+                        Label($0.title, image: $0.icon)
+                            .labelStyle(.titleAndIcon)
+                            .tag($0)
+                    }
                 }
-                TextField("Base URL", text: $settings.connection.baseURL)
-                    .autocorrectionDisabled()
-                Picker("API format", selection: $settings.connection.kind) {
-                    ForEach(AgentProviderKind.allCases) { Text($0.title).tag($0) }
+                .tint(Color.primary)
+                .pickerStyle(.menu)
+                if settings.preset.isCustom {
+                    Picker("Format", selection: $settings.connection.kind) {
+                        ForEach(AgentProviderKind.allCases) {
+                            Label($0.title, image: $0.icon)
+                                .labelStyle(.titleAndIcon)
+                                .tag($0)
+                        }
+                    }
+                    .tint(Color.primary)
+                    .pickerStyle(.menu)
+                    TextField("Base URL", text: $settings.connection.baseURL, prompt: Text("https://example.com/v1"))
+                        .autocorrectionDisabled()
                 }
                 Text(settings.endpointDescription).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                 TextField("Model ID", text: $settings.connection.model).autocorrectionDisabled()
-                Text("Use a model that supports tools. An origin URL uses /v1; an API base path such as /v1 is preserved. Changes apply to new conversations.")
+                Text("Use a model that supports tools. Changes apply to new conversations.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("Authentication") {
-                Picker("Method", selection: $settings.connection.authentication) {
-                    ForEach(AgentAuthentication.allCases) { Text($0.title).tag($0) }
-                }
                 if settings.connection.authentication == .chatGPT {
                     HStack {
                         if settings.isSigningIn {
@@ -32,22 +43,20 @@ struct AgentSettingsPane: View {
                             if settings.hasKey { Button("Sign Out", role: .destructive, action: settings.forgetKey) }
                         }
                     }
-                } else if settings.connection.authentication != .none {
-                    SecureField(settings.hasKey ? "Replace saved credential" : "Credential", text: $settings.apiKey)
+                } else if settings.connection.authentication == .none {
+                    Text("No API key needed.").foregroundStyle(.secondary)
+                } else {
+                    SecureField(settings.hasKey ? "Replace saved API key" : (settings.preset.isCustom ? "API key (optional)" : "API key"),
+                                text: $settings.apiKey)
                     HStack {
-                        Button("Save Credential", action: settings.saveKey).disabled(settings.apiKey.isEmpty)
-                        if settings.hasKey { Button("Forget Credential", role: .destructive, action: settings.forgetKey) }
+                        Button("Save Key", action: settings.saveKey).disabled(settings.apiKey.isEmpty)
+                        if settings.hasKey { Button("Forget Key", role: .destructive, action: settings.forgetKey) }
                     }
                 }
                 if !settings.status.isEmpty { Text(settings.status).font(.caption).textSelection(.enabled) }
             }
             Section {
-                Text("Prompts and files read by the agent go to the selected server. Local models need no paid API account. Credentials stay in Keychain and are scoped to the endpoint.")
-                if settings.preset == .ollama {
-                    Text("Local Ollama needs no credential. A signed-in Ollama server can also run cloud models using your Ollama account; use the model ID exposed by that server.")
-                } else if settings.preset == .ollamaCloud {
-                    Text("Direct Ollama Cloud access uses an Ollama API key and your Ollama account limits. You can also select Ollama to connect through your signed-in local server.")
-                }
+                Text("Prompts and files read by the agent go to the selected server. Local models need no paid API account. API keys stay in Keychain and are scoped to the endpoint.")
                 Text("Local commands are available only in the DMG edition and require approval. They run with the app’s operating-system privileges; the working directory does not confine them.")
             }.font(.caption).foregroundStyle(.secondary)
         }

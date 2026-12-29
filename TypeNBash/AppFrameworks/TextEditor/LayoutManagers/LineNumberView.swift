@@ -29,6 +29,7 @@ import Combine
 import CoreText.CTFont
 import LineEnding
 import StringUtils
+import SwiftUI
 
 final class LineNumberView: NSRulerView {
     var lineChanges = EditorLineChanges() {
@@ -51,6 +52,8 @@ final class LineNumberView: NSRulerView {
     var foldableRanges: [Int: NSRange] = [:] {
         didSet { if foldableRanges != oldValue { needsDisplay = true } }
     }
+    /// The fold whose header/footer row is under the pointer; both ends highlight together.
+    private var hoveredFoldRange: NSRange?
 
     var onToggleFold: ((NSRange) -> Void)?
 
@@ -96,7 +99,12 @@ final class LineNumberView: NSRulerView {
     private var drawingInfo: DrawingInfo?
     private var needsUpdateDrawingInfo = false
     @Invalidating(.display) private var textColor: NSColor = .textColor
-    
+
+    // Idle vs. hovered Xcode-style muted rose tint
+    let foldColor = NSColor(AppTheme.shared.secondary)
+    let chevronColor = NSColor(AppTheme.shared.foreground)
+
+
     private var textViewObservers: Set<AnyCancellable> = []
     
     private var draggingInfo: DraggingInfo?
@@ -179,37 +187,198 @@ final class LineNumberView: NSRulerView {
         NSGraphicsContext.restoreGraphicsState()
     }
 
-    /// Convert from the flipped, zoomable editor to the unflipped ruler for both drawing and clicks.
-    private func enumerateFoldControls(_ body: (NSRange, NSRect) -> Void) {
-        guard let textView, !foldableRanges.isEmpty,
-              let range = textView.range(for: textView.visibleRect) else { return }
+    /// One fold's clickable rows in ruler coordinates.
+    private struct FoldMarker {
+        let range: NSRange
+        /// The row holding the opening brace.
+        let header: NSRect
+        /// The row holding the closing brace; nil while folded (it merges into the header row).
+        let footer: NSRect?
+        let isFolded: Bool
+    }
 
-        let origin = textView.textContainerOrigin
-        textView.enumerateLineFragments(in: range, options: .bySkippingExtraLine) { rect, line, _ in
-            guard let fold = self.foldableRanges[line] else { return }
-            let row = self.convert(rect.offset(by: origin), from: textView)
-            body(fold, NSRect(x: self.bounds.maxX - self.foldingWidth, y: row.minY,
-                              width: self.foldingWidth, height: row.height))
+    private enum Chevron { case down, up, right }
+
+    /// The gutter slot for the first row of the line containing `index`.
+    private func foldSlot(forLineContaining index: Int, in string: NSString) -> NSRect? {
+        guard let textView, let layoutManager = textView.layoutManager else { return nil }
+        let lineStart = string.lineRange(for: NSRange(location: index, length: 0)).location
+        let glyph = layoutManager.glyphIndexForCharacter(at: lineStart)
+        guard glyph < layoutManager.numberOfGlyphs else { return nil }
+        var lineRect = layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+        guard lineRect.height > 0 else { return nil }
+        lineRect.origin.y += textView.textContainerOrigin.y
+        let converted = convert(lineRect, from: textView)
+        return NSRect(x: bounds.maxX - foldingWidth, y: converted.minY, width: foldingWidth, height: converted.height)
+    }
+
+    /// Markers for folds that touch the visible text and aren't swallowed by another fold.
+    /// Sorted by location so iteration (and thus hit-testing) is deterministic.
+    private func visibleFoldMarkers() -> [FoldMarker] {
+        guard showsNumbers, !foldableRanges.isEmpty,
+              let textView,
+              let visible = textView.range(for: textView.visibleRect) else { return [] }
+        let string = textView.string as NSString
+        let folded = (textView.layoutManager as? LayoutManager)?.foldedRanges ?? []
+
+        func isHidden(_ index: Int, except range: NSRange) -> Bool {
+            folded.contains { $0 != range && NSLocationInRange(index, $0) }
+        }
+
+        return foldableRanges.values
+            .sorted { $0.location < $1.location }
+            .compactMap { range -> FoldMarker? in
+                let open = range.location - 1          // the `{`
+                let close = NSMaxRange(range)          // the `}`
+                guard open >= 0, close < string.length,
+                      open <= NSMaxRange(visible), close >= visible.location,
+                      !isHidden(open, except: range),
+                      let header = foldSlot(forLineContaining: open, in: string) else { return nil }
+                let isFolded = folded.contains(range)
+                let footer = isFolded ? nil : foldSlot(forLineContaining: close, in: string)
+                return FoldMarker(range: range, header: header, footer: footer, isFolded: isFolded)
+            }
+    }
+
+    /// Resolves a click/hover to exactly one fold: a header row beats a footer row
+    /// (so `} else {` toggles the `else`), and among footers the innermost wins.
+    private func foldMarker(at point: NSPoint) -> FoldMarker? {
+        guard point.x >= bounds.maxX - foldingWidth else { return nil }
+        let markers = visibleFoldMarkers()
+
+        // 1. Opening chevron row wins (so '} else {' toggles the 'else')
+        if let header = markers.last(where: { $0.header.minY <= point.y && point.y < $0.header.maxY }) {
+            return header
+        }
+
+        // 2. Closing chevron row wins (innermost first via .last)
+        if let footer = markers.last(where: {
+            guard let footer = $0.footer else { return false }
+            return footer.minY <= point.y && point.y < footer.maxY
+        }) {
+            return footer
+        }
+
+        // 3. Anywhere along the unfolded vertical bar between header and footer (innermost first via .last)
+        return markers.last { marker in
+            guard !marker.isFolded else { return false }
+            let startY = isFlipped ? marker.header.minY : marker.header.maxY
+            let endY = marker.footer.map { isFlipped ? $0.maxY : $0.minY }
+                ?? (isFlipped ? visibleRect.maxY : visibleRect.minY)
+            return min(startY, endY) <= point.y && point.y <= max(startY, endY)
         }
     }
+
 
     private func drawFolding() {
-        guard !foldableRanges.isEmpty, let layout = textView?.layoutManager as? LayoutManager else { return }
-        enumerateFoldControls { range, rect in
-            self.drawFoldControl(in: rect, folded: layout.foldedRanges.contains(range))
+        let markers = visibleFoldMarkers()
+        guard !markers.isEmpty else { return }
+        let hovered = markers.first { $0.range == hoveredFoldRange }
+        // A closing row that also opens a block (`} else {`) shows only the opening chevron.
+        let headerRows = Set(markers.map(\.header.minY))
+
+        // Every expanded block is bracketed at all times: ⌄ on its opening row, ⌃ on its
+        // closing row, joined by a faint bar. Hover brightens the one block a click would toggle.
+        for marker in markers where marker.range != hovered?.range {
+            drawFoldBracket(
+                marker,
+                ruleAlpha: 0.2,
+                strokeAlpha: 0,
+                chevronAlpha: 0,
+                headerRows: headerRows,
+                width: 6,
+                strokeWidth: 0
+            )
+        }
+        if let hovered {
+            drawFoldBracket(
+                hovered,
+                ruleAlpha: 0.08,
+                strokeAlpha: 1,
+                chevronAlpha: 0.72,
+                headerRows: headerRows,
+                width: 8.5,
+                strokeWidth: 2
+            )
         }
     }
 
-    private func drawFoldControl(in rect: NSRect, folded: Bool) {
-        let config = NSImage.SymbolConfiguration(pointSize: 9, weight: .semibold)
-            .applying(.init(paletteColors: [textColor]))
-        let name = folded ? "chevron.right" : "chevron.down"
-        guard let icon = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
-            .withSymbolConfiguration(config) else { return }
-        let origin = NSPoint(x: rect.midX - icon.size.width / 2, y: rect.midY - icon.size.height / 2)
-        icon.draw(in: NSRect(origin: origin, size: icon.size), from: .zero, operation: .sourceOver,
-                  fraction: folded ? 1 : 0.65, respectFlipped: true, hints: nil)
+    private func drawFoldBracket(
+        _ marker: FoldMarker,
+        ruleAlpha: CGFloat,
+        strokeAlpha: CGFloat,
+        chevronAlpha: CGFloat,
+        headerRows: Set<CGFloat>,
+        width: CGFloat,
+        strokeWidth: CGFloat
+    ) {
+        if marker.isFolded {
+            drawChevron(.right, in: marker.header, alpha: max(chevronAlpha, 0.85))
+            return
+        }
+        let direction: CGFloat = isFlipped ? 1 : -1
+        let lineStart = marker.header.midY - 2 * direction
+        let lineEnd: CGFloat
+        if let footer = marker.footer {
+            lineEnd = footer.midY + 2 * direction
+        } else {
+            lineEnd = isFlipped ? visibleRect.maxY : visibleRect.minY
+        }
+
+        if (lineEnd - lineStart) * direction > 0 {
+            let radius = width / 2
+            let pillRect = NSRect(
+                x: marker.header.midX - radius,
+                y: min(lineStart, lineEnd) - radius,
+                width: width,
+                height: abs(lineEnd - lineStart) + width
+            )
+            let rule = NSBezierPath(roundedRect: pillRect, xRadius: radius, yRadius: radius)
+            rule.lineWidth = strokeWidth
+            foldColor.withAlphaComponent(ruleAlpha).setFill()
+            rule.fill()
+            foldColor.withAlphaComponent(strokeAlpha).setStroke()
+            rule.stroke()
+        }
+
+        drawChevron(.down, in: marker.header, alpha: chevronAlpha)
+        if let footer = marker.footer, chevronAlpha >= 1 || !headerRows.contains(footer.minY) {
+            drawChevron(.up, in: footer, alpha: chevronAlpha)
+        }
     }
+
+
+    private func drawChevron(_ chevron: Chevron, in rect: NSRect, alpha: CGFloat) {
+        let center = NSPoint(x: rect.midX, y: rect.midY)
+        let half: CGFloat = 1.6
+        let depth: CGFloat = 0.85
+        // Ruler coordinates may be flipped; "down" always points toward later text.
+        let s: CGFloat = isFlipped ? 1 : -1
+        let points: [NSPoint]
+        switch chevron {
+        case .down:
+            points = [NSPoint(x: center.x - half, y: center.y - depth * s),
+                      NSPoint(x: center.x, y: center.y + depth * s),
+                      NSPoint(x: center.x + half, y: center.y - depth * s)]
+        case .up:
+            points = [NSPoint(x: center.x - half, y: center.y + depth * s),
+                      NSPoint(x: center.x, y: center.y - depth * s),
+                      NSPoint(x: center.x + half, y: center.y + depth * s)]
+        case .right:
+            points = [NSPoint(x: center.x - depth, y: center.y - half),
+                      NSPoint(x: center.x + depth, y: center.y),
+                      NSPoint(x: center.x - depth, y: center.y + half)]
+        }
+        let path = NSBezierPath()
+        path.move(to: points[0])
+        points.dropFirst().forEach { path.line(to: $0) }
+        path.lineWidth = 1.0
+        path.lineCapStyle = .round
+        path.lineJoinStyle = .round
+        chevronColor.withAlphaComponent(alpha).setStroke()
+        path.stroke()
+    }
+
 
     func drawPinnedLine(_ line: Int, in rect: NSRect) {
         guard showsNumbers, let drawingInfo, let layout = textView?.layoutManager as? LayoutManager else { return }
@@ -222,8 +391,11 @@ final class LineNumberView: NSRulerView {
         label.draw(at: NSPoint(x: rect.maxX - foldingWidth - drawingInfo.charWidth - size.width,
                                y: rect.midY - size.height / 2), withAttributes: attributes)
         if let range = foldableRanges[line] {
-            let control = NSRect(x: rect.maxX - foldingWidth, y: rect.minY, width: foldingWidth, height: rect.height)
-            drawFoldControl(in: control, folded: layout.foldedRanges.contains(range))
+            let isFolded = layout.foldedRanges.contains(range)
+            if isFolded {
+                let control = NSRect(x: rect.maxX - foldingWidth, y: rect.minY, width: foldingWidth, height: rect.height)
+                drawChevron(.right, in: control, alpha: 0.85)
+            }
         }
     }
 
@@ -529,7 +701,41 @@ extension LineNumberView {
         
         self.textView?.scrollWheel(with: event)
     }
-    
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for area in trackingAreas where area.owner === self {
+            removeTrackingArea(area)
+        }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        mouseMoved(with: event)
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        let hovered = foldMarker(at: point)?.range
+        if hoveredFoldRange != hovered {
+            hoveredFoldRange = hovered
+            needsDisplay = true
+        }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        if hoveredFoldRange != nil {
+            hoveredFoldRange = nil
+            needsDisplay = true
+        }
+    }
+
     
     /// Starts selecting correspondent lines in text view with a dragging / clicking event.
     override func mouseDown(with event: NSEvent) {
@@ -540,15 +746,12 @@ extension LineNumberView {
         else { return assertionFailure() }
 
         let pointInRuler = convert(event.locationInWindow, from: nil)
-        if showsNumbers, pointInRuler.x >= bounds.maxX - foldingWidth {
-            var clickedRange: NSRange?
-            enumerateFoldControls { range, rect in
-                if rect.contains(pointInRuler) { clickedRange = range }
-            }
-            if let clickedRange {
-                onToggleFold?(clickedRange)
-                return
-            }
+        // Toggle the same fold the hover highlighted; rows without a marker fall through to line selection.
+        if let marker = foldMarker(at: pointInRuler) {
+            onToggleFold?(marker.range)
+            hoveredFoldRange = marker.range
+            needsDisplay = true
+            return
         }
 
         // get start point

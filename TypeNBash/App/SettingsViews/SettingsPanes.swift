@@ -59,7 +59,7 @@ struct SSHConnectionsSettingsPane: View {
     private func row(for profile: SSHConnectionProfile) -> some View {
         let hasPassword = { _ = passwordRevision; return profiles.hasPassword(for: profile.id) }()
         return HStack {
-            Image(systemName: "network").foregroundStyle(.secondary)
+            Image(systemName: "network").foregroundStyle(Color.purple)
             VStack(alignment: .leading, spacing: 2) {
                 Text(profile.name).fontWeight(.medium)
                 Text(details(for: profile))
@@ -75,11 +75,9 @@ struct SSHConnectionsSettingsPane: View {
                 .help("Remove the saved password from Keychain. Key or agent sign-in is used instead.")
             }
             Button("Edit…") { editing = profile }
-            Button(role: .destructive) { profileToDelete = profile } label: {
-                Image(systemName: "trash")
-            }
-            .buttonStyle(.borderless)
-            .help("Delete this connection")
+                .tint(Color.primary)
+            Button("Delete", role: .destructive) { profileToDelete = profile }
+                .tint(Color.primary)
         }
     }
 
@@ -95,9 +93,9 @@ struct SSHConnectionsSettingsPane: View {
         let dependents = projects.projects(referencing: profile.id)
         let base = "Its saved password is removed from Keychain."
         switch dependents.count {
-        case 0: return base
-        case 1: return base + " The project “\(dependents[0].name)” opens over it and will no longer open."
-        default: return base + " \(dependents.count) projects open over it and will no longer open."
+            case 0: return base
+            case 1: return base + " The project “\(dependents[0].name)” opens over it and will no longer open."
+            default: return base + " \(dependents.count) projects open over it and will no longer open."
         }
     }
 }
@@ -124,43 +122,50 @@ private struct SSHProfileEditor: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Form {
-                TextField("Name", text: $profile.name)
-                TextField("Host", text: $profile.host)
-                TextField("User", text: Binding(
-                    get: { profile.user ?? "" },
-                    set: { profile.user = $0.isEmpty ? nil : $0 }))
-                TextField("Port", text: $portText, prompt: Text("22"))
-                TextField("Default Folder", text: Binding(
-                    get: { profile.remoteRoot ?? "" },
-                    set: { profile.remoteRoot = $0.isEmpty ? nil : $0 }))
-                if port == nil {
-                    Text("Port must be a number from 1 to 65535.")
-                        .font(.caption).foregroundStyle(.red)
-                }
+        Form {
+            TextField("Name", text: $profile.name)
+            TextField("Host", text: $profile.host)
+            TextField("User", text: Binding(
+                get: { profile.user ?? "" },
+                set: { profile.user = $0.isEmpty ? nil : $0 }))
+            TextField("Port", text: $portText, prompt: Text("22"))
+            TextField("Default Folder", text: Binding(
+                get: { profile.remoteRoot ?? "" },
+                set: { profile.remoteRoot = $0.isEmpty ? nil : $0 }))
+            if port == nil {
+                Text("Port must be a number from 1 to 65535.")
+                    .font(.caption).foregroundStyle(.red)
             }
-            .formStyle(.grouped)
-            HStack {
-                Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                Button("Save") {
-                    guard let port else { return }
-                    var saved = profile
-                    saved.host = trimmedHost
-                    saved.port = port
-                    let name = saved.name.trimmingCharacters(in: .whitespacesAndNewlines)
-                    saved.name = name.isEmpty ? saved.destination : name
-                    onSave(saved)
-                    dismiss()
-                }
-                .keyboardShortcut(.defaultAction)
-                .disabled(trimmedHost.isEmpty || port == nil)
-            }
-            .padding()
         }
-        .frame(width: 400)
+        .frame(minWidth: 400)
+        .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
+        .background(AppTheme.shared.sidePaneBackground)
+        .safeAreaBar(edge: .bottom) {
+            PaneBar(edge: .bottom, showsDivider: true, isTransparent: true, alignment: .trailing) {
+                Group {
+                    Button("Cancel", role: .cancel) { dismiss() }
+                        .tint(Color.primary)
+                        .keyboardShortcut(.cancelAction)
+                    Button("Save") {
+                        guard let port else { return }
+                        var saved = profile
+                        saved.host = trimmedHost
+                        saved.port = port
+                        let name = saved.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                        saved.name = name.isEmpty ? saved.destination : name
+                        onSave(saved)
+                        dismiss()
+                    }
+                    .tint(Color.primary)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(trimmedHost.isEmpty || port == nil)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+            }
+        }
+        .presentationSizing(.fitted)
     }
 }
 
@@ -175,20 +180,29 @@ struct ProjectsSettingsPane: View {
     var body: some View {
         Form {
             Section {
-                if store.projects.isEmpty {
-                    Text("No saved projects.").foregroundStyle(.secondary)
-                }
-                ForEach(store.alphabetized) { project in
+                ForEach(store.alphabetized.filter { $0.isLocal }) { project in
                     row(for: project)
                 }
             } header: {
-                Text("Saved Projects")
-            } footer: {
-                Text("Removing a project only takes it off TypeNBash's list. Its folder and files are untouched.")
-                    .font(.caption).foregroundStyle(.secondary)
+                Label("Local Projects", systemImage: "desktopcomputer")
+            }
+            Section {
+                ForEach(store.alphabetized.filter { !$0.isLocal }) { project in
+                    row(for: project)
+                }
+            } header: {
+                Label("Remote Projects", systemImage: "network")
             }
         }
         .formStyle(.grouped)
+        .safeAreaBar(edge: .bottom) {
+            PaneBar(edge: .bottom, showsDivider: true, isTransparent: true) {
+                Text("Removing a project only takes it off TypeNBash's list. Its folder and files are untouched.")
+                    .padding(.vertical, 6)
+                    .padding(.horizontal, 10)
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
         .confirmationDialog("Remove saved project?", isPresented: Binding(
             get: { projectToDelete != nil },
             set: { if !$0 { projectToDelete = nil } }
@@ -199,18 +213,27 @@ struct ProjectsSettingsPane: View {
         } message: {
             Text("The folder and its files will remain untouched.")
         }
+        .overlay(alignment: .center) {
+            if store.projects.isEmpty {
+                ContentUnavailableView("No Saved Projects", systemImage: "folder.fill.badge.questionmark")
+            }
+        }
     }
 
     private func row(for project: Project) -> some View {
         let connection = project.sshProfileID.flatMap { id in profiles.profiles.first { $0.id == id } }
         let isMissingConnection = !project.isLocal && connection == nil
         return HStack {
-            Image(systemName: project.isLocal ? "folder" : "network").foregroundStyle(.secondary)
+            Image(systemName: "folder.fill")
+                .foregroundStyle(Color.metallicGold)
             VStack(alignment: .leading, spacing: 2) {
-                Text(project.name).fontWeight(.medium)
+                Text(project.name)
+                    .fontWeight(.medium)
                 Text(project.directoryPath)
-                    .font(.caption).foregroundStyle(.secondary)
-                    .lineLimit(1).truncationMode(.middle)
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.shared.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
                     .textSelection(.enabled)
                 HStack(spacing: 4) {
                     if isMissingConnection {
@@ -224,16 +247,16 @@ struct ProjectsSettingsPane: View {
                 .font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
+            Button("Remove", role: .destructive) { projectToDelete = project }
+                .tint(Color.primary)
+        }
+        .contentShape(.rect)
+        .contextMenu {
             if project.isLocal {
                 Button("Show in Finder") {
                     NSWorkspace.shared.activateFileViewerSelecting([project.localDirectoryURL])
                 }
             }
-            Button(role: .destructive) { projectToDelete = project } label: {
-                Image(systemName: "trash")
-            }
-            .buttonStyle(.borderless)
-            .help("Remove from saved projects")
         }
     }
 }
@@ -253,49 +276,74 @@ struct SourceControlSettingsPane: View {
                 TextField("Name", text: $identitySettings.draft.name)
                 TextField("Email", text: $identitySettings.draft.email)
                     .autocorrectionDisabled()
+            } header: {
                 HStack {
-                    Button("Save Default", action: identitySettings.save)
-                        .disabled(!identitySettings.canSave)
-                    Button("Clear Default", action: identitySettings.clear)
-                        .disabled(identitySettings.identity == nil)
-                    if identitySettings.identity != nil && identitySettings.draft == identitySettings.identity {
-                        Text("Default saved").foregroundStyle(.secondary)
+                    Text("Default Commit Identity")
+                    Spacer()
+                    InfoButton("Saved in TypeNBash on this Mac. Existing Git identity values take precedence. Missing values are copied into a local repository’s Git settings when you commit; changing or clearing this default leaves those saved values in place. SSH repositories use the host’s identity. Your name and email are visible in shared commits.")
+                }
+            } footer: {
+                VStack(alignment: .trailing) {
+                    HStack {
+                        Button(defaultSaved ? "Default Saved" : "Save Default", action: identitySettings.save)
+                            .tint(Color.primary)
+                            .disabled(!identitySettings.canSave)
+                        Button("Clear Default", action: identitySettings.clear)
+                            .tint(Color.primary)
+                            .disabled(identitySettings.identity == nil)
+                    }
+                    if let error = identitySettings.errorMessage {
+                        Text(error).foregroundStyle(.red)
                     }
                 }
-                if let error = identitySettings.errorMessage {
-                    Text(error).foregroundStyle(.red)
-                }
-            } header: {
-                Text("Default Commit Identity")
-            } footer: {
-                Text("Saved in TypeNBash on this Mac. Existing Git identity values take precedence. Missing values are copied into a local repository’s Git settings when you commit; changing or clearing this default leaves those saved values in place. SSH repositories use the host’s identity. Your name and email are visible in shared commits.")
-            }
-            Section("GitHub Account") {
-                GitHubAccountView(model: account)
+                .frame(maxWidth: .infinity, alignment: .trailing)
             }
             Section {
-                if profiles.profiles.isEmpty {
-                    Text("No saved SSH connections.").foregroundStyle(.secondary)
+                GitHubAccountView(model: account)
+            } header: {
+                HStack {
+                    Text("GitHub Account")
+                    Spacer()
+                    InfoButton("Authorize repository and profile access in your browser. Credentials stay in Keychain.")
                 }
-                ForEach(profiles.profiles) { profile in
-                    Toggle(isOn: binding(for: profile.id)) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(profile.name)
-                            Text(profile.destination)
-                                .font(.caption).foregroundStyle(.secondary)
+            } footer: {
+                if account.userCode != nil {
+                    Text("Enter this code in your browser and approve access. Waiting for GitHub…")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else if account.login != nil, GitHubSignInStatus.shared.needsSignIn {
+                    Text("GitHub no longer accepts this sign-in. Approve access in your browser to reconnect; your code and history are unaffected.")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else if let error = account.errorMessage {
+                    Text(error).font(.caption).foregroundStyle(.red)
+                }
+            }
+            if !profiles.profiles.isEmpty {
+                Section {
+                    ForEach(profiles.profiles) { profile in
+                        Toggle(isOn: binding(for: profile.id)) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(profile.name)
+                                Text(profile.destination)
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
                         }
                     }
+                } header: {
+                    HStack {
+                        Text("Use My GitHub Sign-In on Remote Hosts")
+                        Spacer()
+                        InfoButton("A host that's turned on can push and pull with your GitHub sign-in, in Source Control and in its terminals. The token is handed out per request and never stored on the host. Terminals already open keep their current setting.")
+                    }
                 }
-            } header: {
-                Text("Use My GitHub Sign-In on Remote Hosts")
-            } footer: {
-                Text("A host that's turned on can push and pull with your GitHub sign-in, in Source Control and in its terminals. The token is handed out per request and never stored on the host. Terminals already open keep their current setting.")
-                    .font(.caption).foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
         .onAppear(perform: reloadLending)
         .onChange(of: profiles.profiles) { reloadLending() }
+    }
+
+    private var defaultSaved: Bool {
+        identitySettings.identity != nil && identitySettings.draft == identitySettings.identity
     }
 
     private func binding(for id: UUID) -> Binding<Bool> {
@@ -314,3 +362,31 @@ struct SourceControlSettingsPane: View {
         })
     }
 }
+
+struct InfoButton: View {
+    let message: String
+    @State private var isPresented = false
+
+    init(_ message: String) {
+        self.message = message
+    }
+
+    var body: some View {
+        Button {
+            isPresented.toggle()
+        } label: {
+            Image(systemName: "info.circle")
+                .foregroundStyle(.secondary)
+        }
+        .buttonStyle(.borderless)
+        .popover(isPresented: $isPresented) {
+            Text(message)
+                .font(.callout)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: 260, alignment: .leading)
+                .padding(12)
+        }
+        .presentationCompactAdaptation(.popover)
+    }
+}
+

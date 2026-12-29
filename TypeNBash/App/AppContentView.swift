@@ -195,11 +195,6 @@ struct ProjectWorkspaceView: View {
                 .disabled(isDisconnected)
             },
             exportControl: {
-                ControlGroup {
-                    Button("Commit Changes", systemImage: "arrow.up.circle.dotted") { clickedCommit = true }
-                    Button("Push Changes", systemImage: "arrow.up.circle") { clickedPush = true }
-                }
-                .disabled(isDisconnected)
             },
             panel: $sidebarPanel,
             showsInspector: $showsInspector,

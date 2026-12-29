@@ -277,13 +277,16 @@ struct AgentIntegrationChecks {
         let anthropicRequest = try anthropic.request(history: [], tools: AgentWorkspaceTools.definitions)
         let anthropicBody = try JSONDecoder().decode(AgentJSON.self, from: anthropicRequest.httpBody!)
         check(anthropicRequest.value(forHTTPHeaderField: "x-api-key") == "fixture" && anthropicBody["tools"].array[0]["input_schema"]["type"].string == "object", "Anthropic request maps native schemas and headers")
-        var engrai = AgentConnectionPreset.engrai.connection
-        engrai.model = "fixture-model"
-        let chat = AgentHTTPProvider(connection: engrai, key: "engrai-fixture", session: session)
+        var custom = AgentConnectionPreset.custom.connection
+        custom.baseURL = "https://llm.example/v1"; custom.model = "fixture-model"
+        let chat = AgentHTTPProvider(connection: custom, key: "custom-fixture", session: session)
         let chatRequest = try chat.request(history: [.object(["role": .string("user"), "content": .string("test")])], tools: AgentWorkspaceTools.definitions)
         let chatBody = try JSONDecoder().decode(AgentJSON.self, from: chatRequest.httpBody!)
-        check(chatRequest.url?.absoluteString == "https://llm.engrai.app/v1/chat/completions"
-            && chatRequest.value(forHTTPHeaderField: "Authorization") == "Bearer engrai-fixture", "ENGRAISERVER uses configured URL and bearer header")
+        check(chatRequest.url?.absoluteString == "https://llm.example/v1/chat/completions"
+            && chatRequest.value(forHTTPHeaderField: "Authorization") == "Bearer custom-fixture", "Custom uses configured URL and bearer header")
+        let keyless = try AgentHTTPProvider(connection: custom).request(history: [], tools: [])
+        check(keyless.value(forHTTPHeaderField: "Authorization") == nil, "Custom server without a key sends no authorization header")
+        rejected("Hosted providers still require a key") { _ = try AgentHTTPProvider(connection: openAI).request(history: [], tools: []) }
         check(chatBody["messages"].array.count == 2 && chatBody["tools"].array[0]["function"]["parameters"]["type"].string == "object"
             && chatBody["input"] == .null, "Chat Completions encodes system message and nested function schemas")
         check(try await chat.respond(history: [], tools: []) { _ in }.text == "Hello", "Chat transport handles fragmented SSE and final usage")
@@ -304,10 +307,10 @@ struct AgentIntegrationChecks {
     }
 
     static func connectionChecks() throws {
-        var connection = AgentConnectionPreset.engrai.connection
-        for base in ["https://llm.engrai.app", "https://llm.engrai.app/v1/", "https://llm.engrai.app/v1/chat/completions"] {
+        var connection = AgentConnectionPreset.custom.connection
+        for base in ["https://llm.example", "https://llm.example/v1/", "https://llm.example/v1/chat/completions"] {
             connection.baseURL = base
-            check(try connection.endpoint().absoluteString == "https://llm.engrai.app/v1/chat/completions", "Origin/base/full endpoint normalizes without duplicated path")
+            check(try connection.endpoint().absoluteString == "https://llm.example/v1/chat/completions", "Origin/base/full endpoint normalizes without duplicated path")
         }
         connection.baseURL = "https://example.com/gateway/v1"
         check(try connection.endpoint().path == "/gateway/v1/chat/completions", "Gateway path prefixes survive")
@@ -489,8 +492,9 @@ struct AgentIntegrationChecks {
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = AgentSettings(defaults: defaults, credentials: credentials)
-        check(settings.preset == .engrai, "Fresh settings default to the custom server, without a paid API requirement")
-        settings.connection.model = "engrai-model"
+        check(settings.preset == .custom, "Fresh settings default to a custom server, without a paid API requirement")
+        settings.connection.baseURL = "https://llm.example/v1"
+        settings.connection.model = "custom-model"
         settings.apiKey = "endpoint-fixture"
         settings.saveKey()
         let original = settings.connection
@@ -498,7 +502,7 @@ struct AgentIntegrationChecks {
         check(settings.hasKey, "Custom bearer credential saves to Keychain")
         settings.connection.baseURL = "https://different.example/v1"
         check(!settings.hasKey && settings.apiKey.isEmpty, "Editing the endpoint clears the visible credential state")
-        rejected("New endpoint cannot use another endpoint's saved key") { _ = try settings.makeProvider(connection: settings.connection) }
+        check(try settings.makeProvider(connection: settings.connection).key.isEmpty, "New endpoint cannot use another endpoint's saved key")
         let frozen = try settings.makeProvider(connection: original)
         check(frozen.connection.baseURL == original.baseURL && frozen.key == "endpoint-fixture", "Frozen conversations resolve credentials against their original endpoint")
         settings.connection = original
@@ -507,7 +511,7 @@ struct AgentIntegrationChecks {
         check(try settings.makeProvider(connection: settings.connection).key.isEmpty, "Local connection needs no Keychain credential")
         let restored = AgentSettings(defaults: defaults, credentials: credentials)
         check(restored.preset == .ollama && restored.connection.model == "local-model", "Connection selection persists")
-        restored.preset = .engrai
+        restored.preset = .custom
         check(restored.connection == original, "Each server retains its independent settings")
         let saved = defaults.data(forKey: "agent.connections")!
         check(!String(decoding: saved, as: UTF8.self).contains("endpoint-fixture"), "Credentials never enter settings persistence")

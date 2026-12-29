@@ -240,7 +240,7 @@ struct GitDiffHeaderItems: View {
         PaneBar(showsDivider: true, isTransperent: true) {
             gitIdentityLabel(remote: sourceModel.account, local: sourceModel)
             Spacer()
-            ControlGroup {
+            Group {
                 if sourceModel.stageablePaths.isEmpty {
                     Button("Unstage All") {
                         Task { await sourceModel.unstageAll() }
@@ -257,7 +257,9 @@ struct GitDiffHeaderItems: View {
                 }
                 .disabled(!sourceModel.canCommit)
             }
-            .controlGroupStyle(.navigation)
+            .font(.caption)
+            .tint(Color.primary)
+            .controlSize(.small)
         } accessory: {
             PaneBar(showsDivider: true, isTransperent: true) {
                 TextField("Commit message", text: $sourceModel.commitMessage, axis: .vertical)
@@ -287,11 +289,11 @@ func gitIdentityLabel(remote: GitHubAccountModel, local: SourceControlModel) -> 
     } else if let login = remote.login {
         Label("GitHub · \(login)", systemImage: "person.crop.circle.badge.checkmark")
     } else {
-        ControlGroup {
-            Button("Set Commit Identity", action: local.editIdentity)
-                .disabled(local.isBusy || local.account.isBusy)
-        }
-        .controlGroupStyle(.navigation)
+        Button("Set Commit Identity", action: local.editIdentity)
+            .font(.caption)
+            .tint(Color.primary)
+            .controlSize(.small)
+            .disabled(local.isBusy || local.account.isBusy)
     }
 }
 

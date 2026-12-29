@@ -4,18 +4,24 @@ struct GitHubAccountView: View {
     @Bindable var model: GitHubAccountModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        Group {
             if let code = model.userCode {
                 HStack {
-                    Text(code).font(.title2.monospaced()).textSelection(.enabled)
-                    Button("Copy Code", action: model.copyCode)
-                    Button("Open GitHub", action: model.openBrowser)
+                    HStack(alignment: .center, spacing: 4) {
+                        Text(code)
+                            .font(.headline.monospaced())
+                            .textSelection(.enabled)
+                        Button("Copy code", systemImage: "document.on.document") { model.copyCode() }
+                            .buttonStyle(PressFillButtonStyle())
+                            .labelStyle(.iconOnly)
+                            .font(.footnote)
+                    }
+                    .padding(.vertical, 3)
+                    .padding(.horizontal, 4)
                     Spacer()
-                    ProgressView().controlSize(.small)
-                    Button("Cancel", action: model.cancel)
+                    openInGitHubButton
+                    cancelButton
                 }
-                Text("Enter this code in your browser and approve access. Waiting for GitHub…")
-                    .font(.caption).foregroundStyle(.secondary)
             } else if let login = model.login, GitHubSignInStatus.shared.needsSignIn {
                 // A refused login is always "sign in again" — never a reason to
                 // touch the repository.
@@ -23,38 +29,78 @@ struct GitHubAccountView: View {
                     Label("GitHub · \(login) · sign-in expired", systemImage: "exclamationmark.triangle.fill")
                         .foregroundStyle(.orange)
                     Spacer()
-                    Button("Sign in again", action: model.connect).disabled(model.isBusy)
+                    loginGitHubButton("Sign In Again")
                     if model.isBusy {
-                        ProgressView().controlSize(.small)
-                        Button("Cancel", action: model.cancel)
+                        cancelButton
                     }
                 }
-                Text("GitHub no longer accepts this sign-in. Approve access in your browser to reconnect; your code and history are unaffected.")
-                    .font(.caption).foregroundStyle(.secondary)
             } else if let login = model.login {
                 HStack {
-                    Label("GitHub · \(login)", systemImage: "person.crop.circle.badge.checkmark")
+                    Label("GitHub · \(login)", image: "pack/github")
                     Spacer()
                     Button("Disconnect") { Task { await model.disconnect() } }
+                        .tint(Color.primary)
                         .disabled(model.isBusy)
                         .help("Remove authorization from this Mac. Revoke app access on GitHub to invalidate it.")
                 }
             } else {
                 HStack {
-                    Button("Sign in with GitHub", action: model.connect).disabled(model.isBusy)
+                    loginGitHubButton("Sign In with GitHub")
+                    Spacer()
                     if model.isBusy {
-                        ProgressView().controlSize(.small)
-                        Button("Cancel", action: model.cancel)
+                        cancelButton
                     }
                 }
-                Text("Authorize repository and profile access in your browser. Credentials stay in Keychain.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            if let error = model.errorMessage {
-                Text(error).font(.caption).foregroundStyle(.red)
             }
         }
         .task { await model.load() }
         .onDisappear { model.cancel() }
     }
+
+    @ViewBuilder
+    private func loginGitHubButton(_ string: String) -> some View {
+        Button { model.connect() } label: {
+            Label(string, image: "pack/github")
+                .font(.headline)
+                .fontWeight(.semibold)
+                .foregroundStyle(Color.white)
+        }
+        .tint(Color.black)
+        .buttonStyle(.borderedProminent)
+        .disabled(model.isBusy)
+    }
+
+    @ViewBuilder
+    private var openInGitHubButton: some View {
+        Button { model.openBrowser() } label: {
+            HStack(alignment: .center, spacing: 4) {
+                Label("Open GitHub", image: "pack/github")
+                Image(systemName: "arrow.up.forward")
+                    .font(.footnote)
+            }
+            .foregroundStyle(Color.white)
+        }
+        .tint(Color.black)
+        .buttonStyle(.borderedProminent)
+    }
+
+    @ViewBuilder
+    private var cancelButton: some View {
+        Button { model.cancel() } label: {
+            Label {
+                Text("Cancel")
+            } icon: {
+                ProgressView().controlSize(.small)
+            }
+        }
+        .tint(Color.primary)
+    }
 }
+
+struct PressFillButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .symbolVariant(configuration.isPressed ? .fill : .none)
+    }
+}
+

@@ -51,9 +51,17 @@ nonisolated enum AgentProviderKind: String, CaseIterable, Codable, Sendable, Ide
     var id: Self { self }
     var title: String {
         switch self {
-        case .chatCompletions: "OpenAI Chat Completions"
+        case .chatCompletions: "Chat Completions"
         case .openAI: "OpenAI Responses"
         case .anthropic: "Anthropic Messages"
+        }
+    }
+
+    var icon: String {
+        switch self {
+            case .chatCompletions: return "pack/json"
+            case .openAI: return "agents/openai"
+            case .anthropic: return "agents/anthropic"
         }
     }
     var endpointPath: String {

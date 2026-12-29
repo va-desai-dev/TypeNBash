@@ -61,7 +61,7 @@ struct FileBrowserOutlineView: NSViewRepresentable {
         outlineView.delegate = context.coordinator
         outlineView.dataSource = context.coordinator
         outlineView.target = context.coordinator
-        outlineView.doubleAction = #selector(Coordinator.handleDoubleClick(_:))
+        outlineView.action = #selector(Coordinator.handleClick(_:))
 
         // NSView's own menu(for:) shows this on right-click and highlights
         // the clicked row; the coordinator fills it in for that row.
@@ -132,60 +132,6 @@ nonisolated enum FileTreeAutoscroll {
         return nil
     }
 }
-
-/// Holds the list's scroll view without keeping it alive. Not observed:
-/// nothing on screen changes when it's found.
-private final class WeakScrollView {
-    weak var view: NSScrollView?
-}
-
-/// Finds the AppKit scroll view behind a SwiftUI `List`, which auto-scroll
-/// moves directly: SwiftUI reports no row positions as an AppKit list
-/// scrolls, so they can't steer it.
-struct ScrollViewLocator: NSViewRepresentable {
-    let found: (NSScrollView) -> Void
-
-    func makeNSView(context: Context) -> Probe { Probe(found: found) }
-    func updateNSView(_ view: Probe, context: Context) { view.found = found }
-
-    final class Probe: NSView {
-        var found: (NSScrollView) -> Void
-        init(found: @escaping (NSScrollView) -> Void) {
-            self.found = found
-            super.init(frame: .zero)
-        }
-        required init?(coder: NSCoder) { nil }
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            // The list lays out alongside this background; look once it has.
-            DispatchQueue.main.async { [weak self] in self?.locate() }
-        }
-
-        /// The innermost scroll view, near this probe, under its centre.
-        private func locate() {
-            guard window != nil else { return }
-            let centre = convert(NSPoint(x: bounds.midX, y: bounds.midY), to: nil)
-            var ancestor = superview
-            while let view = ancestor {
-                let candidates = Self.scrollViews(in: view).filter {
-                    $0.convert($0.bounds, to: nil).contains(centre)
-                }
-                if let match = candidates.min(by: { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }) {
-                    return found(match)
-                }
-                ancestor = view.superview
-            }
-        }
-
-        private static func scrollViews(in view: NSView) -> [NSScrollView] {
-            view.subviews.flatMap { child -> [NSScrollView] in
-                (child as? NSScrollView).map { [$0] } ?? scrollViews(in: child)
-            }
-        }
-    }
-}
-
 
 //MARK: FileBrowser core sidebar tab
 /// Finder-style pane beside the console. Works for both the local and SSH
@@ -364,7 +310,6 @@ struct FileBrowserList: View {
     /// The row id a drag is over, or the root's key over empty space.
     @State private var dropTarget: String?
     /// The scroll view behind the list, found once it's on screen.
-    @State private var scrollView = WeakScrollView()
     @State private var autoscrollTask: Task<Void, Never>?
 
     var body: some View {
@@ -795,8 +740,10 @@ extension FileBrowserOutlineView {
             return true
         }
 
-        @objc func handleDoubleClick(_ sender: NSOutlineView) {
-            guard let node = sender.item(atRow: sender.clickedRow) as? TreeNode else { return }
+        @objc func handleClick(_ sender: NSOutlineView) {
+            guard let node = sender.item(
+                atRow: sender.clickedRow
+            ) as? TreeNode, !node.row.entry.isDirectory else { return }
             parent.onOpen(node.row.entry)
         }
 

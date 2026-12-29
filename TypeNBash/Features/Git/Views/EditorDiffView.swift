@@ -19,6 +19,7 @@ struct GitDiffLines: View {
                         }
                     }
                 }
+                
                 Divider()
                 Button {
                     showAll.toggle()

@@ -8,12 +8,12 @@
 import SwiftUI
 
 enum IDESettingsTab: String, CaseIterable, Identifiable {
+    case themes = "Theme"
+    case projects = "Projects"
     case editor = "Editor"
     case connections = "Remotes"
-    case projects = "Projects"
     case sourceControl = "Source Control"
     case agents = "Agents"
-    case themes = "Theme"
 
     var id: String { self.rawValue }
 
@@ -34,42 +34,79 @@ enum IDESettingsTab: String, CaseIterable, Identifiable {
 /// stores the in-window menus and welcome window already use, so the two stay
 /// in step.
 struct IDESettingsView: View {
-    @State private var selectedTab: IDESettingsTab = .editor
+    @State private var selectedTab: IDESettingsTab = .themes
 
     var body: some View {
-        HStack {
-            List(IDESettingsTab.allCases, id: \.self, selection: $selectedTab) { tab in
-                Label(tab.rawValue, systemImage: tab.iconName)
+        tabContent
+            .safeAreaBar(edge: .top) {
+                header
             }
-            .listStyle(.sidebar)
-            .scrollContentBackground(.hidden)
-            .frame(width: 180)
-            Group {
-                switch selectedTab {
+            .foregroundStyle(AppTheme.shared.foreground)
+            .tint(AppTheme.shared.accent)
+            .background(AppTheme.shared.sidePaneBackground)
+            .frame(width: 720, height: 520)
+    }
+
+    @ViewBuilder
+    private var header: some View {
+        PaneBar(edge: .top, showsDivider: true, isTransparent: true, alignment: .center) {
+            if #available(macOS 27.0, *) {
+                Picker("Settings Tabs", selection: $selectedTab) {
+                    ForEach(IDESettingsTab.allCases) { tab in
+                        Label(tab.rawValue, systemImage: tab.iconName)
+                            .labelStyle(.iconOnly)
+                            .tag(tab)
+                            .accessibilityLabel(tab.rawValue)
+                            .help(tab.rawValue)
+                    }
+                }
+                .buttonSizing(.flexible)
+                .padding(.horizontal, 150)
+                .padding(.vertical, 8)
+                .labelsHidden()
+                .pickerStyle(.tabs)
+                .controlSize(.extraLarge)
+            } else {
+                Picker("Settings Tabs", selection: $selectedTab) {
+                    ForEach(IDESettingsTab.allCases) { tab in
+                        Label(tab.rawValue, systemImage: tab.iconName)
+                            .labelStyle(.iconOnly)
+                            .tag(tab)
+                            .accessibilityLabel(tab.rawValue)
+                            .help(tab.rawValue)
+                    }
+                }
+                .buttonSizing(.flexible)
+                .padding(.horizontal, 150)
+                .padding(.vertical, 8)
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .controlSize(.extraLarge)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var tabContent: some View {
+        Group {
+            switch selectedTab {
                 case .editor:
-                        EditorOptionsControls()
+                    EditorOptionsControls()
                 case .connections:
                     SSHConnectionsSettingsPane()
-                            .scrollContentBackground(.hidden)
+                        .scrollContentBackground(.hidden)
                 case .projects:
                     ProjectsSettingsPane()
-                            .scrollContentBackground(.hidden)
+                        .scrollContentBackground(.hidden)
                 case .agents:
                     AgentSettingsPane()
                 case .sourceControl:
                     SourceControlSettingsPane()
-                            .scrollContentBackground(.hidden)
-                    case .themes:
-                        EditorThemeControls()
-                            .scrollContentBackground(.hidden)
-                }
+                        .scrollContentBackground(.hidden)
+                case .themes:
+                    EditorThemeControls()
+                        .scrollContentBackground(.hidden)
             }
-            .frame(maxWidth: .infinity)
         }
-        .foregroundStyle(Color.foreground)
-        .tint(Color.accentColor)
-        .foregroundStyle(Color.secondary)
-        .frame(width: 720, height: 520)
-        .toolbarBackground(.hidden, for: .windowToolbar)
     }
 }

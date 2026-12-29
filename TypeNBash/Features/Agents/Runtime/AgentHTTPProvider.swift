@@ -36,7 +36,7 @@ nonisolated struct AgentHTTPProvider: AgentProvider {
         if connection.authentication == .chatGPT, !connection.usesOpenAIExtensions {
             throw AgentFailure("Sign in with ChatGPT works only with OpenAI Responses at https://api.openai.com/v1.")
         }
-        if connection.authentication != .none {
+        if connection.requiresCredential || !key.isEmpty, connection.authentication != .none {
             guard !key.isEmpty, !key.contains(where: \.isWhitespace) else {
                 throw AgentFailure("Save this connection’s bearer credential or API key in Settings → Agents.")
             }
@@ -81,6 +81,7 @@ nonisolated struct AgentHTTPProvider: AgentProvider {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         switch connection.authentication {
+        case _ where key.isEmpty: break
         case .none: break
         case .bearer, .chatGPT: request.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
         case .anthropicKey:

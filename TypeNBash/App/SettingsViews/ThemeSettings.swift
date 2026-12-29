@@ -375,11 +375,16 @@ struct EditorThemeControls: View {
             Section("Diff Theme") {
                 ForEach(EditorThemeSlot.diffSlots) { row(for: $0) }
             }
-            Section {
+        }
+        .safeAreaBar(edge: .bottom) {
+            PaneBar(edge: .bottom, showsDivider: true, isTransparent: false, background: .sidepane) {
                 Button("Restore TypeNBash Colors") {
                     overrides.removeAll()
                 }
+                .tint(Color.primary)
                 .disabled(!overrides.hasOverrides)
+                .padding(.vertical, 6)
+                .padding(.horizontal, 10)
             }
         }
         .formStyle(.grouped)
@@ -399,13 +404,29 @@ struct EditorThemeControls: View {
             }
         )
 
-        return Picker("Preset", selection: selection) {
-            if current == nil {
-                Text("Custom").tag(String?.none)
+        return HStack {
+            Text("Preset Theme")
+            Spacer()
+            Menu {
+                Picker("Pick a preset", selection: selection) {
+                    if current == nil {
+                        Text("Custom").tag(String?.none)
+                    }
+                    ForEach(presets) { preset in
+                        Text(preset.label).tag(Optional(preset.id))
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.inline)
+            } label: {
+                if let current {
+                    Text(current.label)
+                } else {
+                    Text("Custom")
+                }
             }
-            ForEach(presets) { preset in
-                Text(preset.label).tag(Optional(preset.id))
-            }
+            .menuStyle(.button)
+            .buttonStyle(.accessoryBarAction)
         }
     }
 

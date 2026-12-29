@@ -47,10 +47,10 @@ final class AgentSettings {
         didSet { defaults.set(preset.rawValue, forKey: "agent.connection.preset"); refresh() }
     }
     var connection: AgentConnection {
-        get { connections[preset.rawValue] ?? preset.connection }
+        get { Self.resolve(preset, connections[preset.rawValue]) }
         set {
             let previous = connection
-            connections[preset.rawValue] = newValue
+            connections[preset.rawValue] = Self.resolve(preset, newValue)
             // Keep invalid URL drafts in memory, not persisted with embedded secrets.
             if (try? newValue.apiBaseURL()) != nil,
                let data = try? JSONEncoder().encode(connections.filter { (try? $0.value.apiBaseURL()) != nil }) {
@@ -68,16 +68,37 @@ final class AgentSettings {
 
     init(defaults: UserDefaults = .standard, credentials: AgentCredentialStore = .init()) {
         self.defaults = defaults; self.credentials = credentials
-        connections = defaults.data(forKey: "agent.connections")
+        var saved = defaults.data(forKey: "agent.connections")
             .flatMap { try? JSONDecoder().decode([String: AgentConnection].self, from: $0) } ?? [:]
-        preset = AgentConnectionPreset(rawValue: defaults.string(forKey: "agent.connection.preset") ?? "")
-            ?? AgentConnectionPreset(rawValue: defaults.string(forKey: "agent.provider") ?? "") ?? .engrai
+        // The former "engrai" server preset was just a custom Chat Completions endpoint.
+        if saved[AgentConnectionPreset.custom.rawValue] == nil, let legacy = saved.removeValue(forKey: "engrai") {
+            saved[AgentConnectionPreset.custom.rawValue] = legacy
+        }
+        connections = saved
+        let stored = defaults.string(forKey: "agent.connection.preset")
+        preset = stored == "engrai" ? .custom : AgentConnectionPreset(rawValue: stored ?? "")
+            ?? AgentConnectionPreset(rawValue: defaults.string(forKey: "agent.provider") ?? "") ?? .custom
         for (preset, key) in [(AgentConnectionPreset.openAI, "agent.openai.model"), (.anthropic, "agent.anthropic.model")] {
             if connections[preset.rawValue] == nil, let model = defaults.string(forKey: key) {
                 var connection = preset.connection; connection.model = model
                 connections[preset.rawValue] = connection
             }
         }
+    }
+    /// Fixed presets keep only the user's model; their endpoint always comes
+    /// from the preset. Custom keeps everything, with the authentication header
+    /// implied by the format.
+    private static func resolve(_ preset: AgentConnectionPreset, _ stored: AgentConnection?) -> AgentConnection {
+        var resolved = preset.connection
+        guard let stored else { return resolved }
+        if preset.isCustom {
+            resolved = stored
+            resolved.name = preset.title
+            resolved.authentication = stored.kind == .anthropic ? .anthropicKey : .bearer
+        } else if !stored.model.isEmpty {
+            resolved.model = stored.model
+        }
+        return resolved
     }
     func refresh() {
         apiKey = ""; status = ""; hasKey = false

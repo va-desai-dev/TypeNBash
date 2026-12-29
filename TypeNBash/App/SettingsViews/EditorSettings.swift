@@ -30,10 +30,20 @@ struct EditorOptionsControls: View {
                 Toggle("Wrap Lines", isOn: $wrapsLines)
                 Toggle("Automatic Word Completion", isOn: $automaticCompletion)
                 Toggle("Indent Using Spaces", isOn: $usesSpaces)
-                Picker("Indent Width", selection: $tabWidth) {
-                    Text("2").tag(2)
-                    Text("4").tag(4)
-                    Text("8").tag(8)
+                if #available(macOS 27.0, *) {
+                    Picker("Indent Width", selection: $tabWidth) {
+                        Text("2").tag(2)
+                        Text("4").tag(4)
+                        Text("8").tag(8)
+                    }
+                    .pickerStyle(.tabs)
+                } else {
+                    Picker("Indent Width", selection: $tabWidth) {
+                        Text("2").tag(2)
+                        Text("4").tag(4)
+                        Text("8").tag(8)
+                    }
+                    .pickerStyle(.segmented)
                 }
             }
         }

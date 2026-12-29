@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import CryptoKit
 
 nonisolated enum AgentAuthentication: String, Codable, CaseIterable, Identifiable, Sendable {
@@ -14,29 +15,37 @@ nonisolated enum AgentAuthentication: String, Codable, CaseIterable, Identifiabl
     }
 }
 
-/// Presets are independent saved connections. The API format describes the wire
-/// protocol, not the vendor running the model.
+/// Fixed presets fill in a known endpoint, format, and authentication; only the
+/// model and credential are the user's. Custom exposes the format and Base URL.
 nonisolated enum AgentConnectionPreset: String, Codable, CaseIterable, Identifiable, Sendable {
-    case engrai, ollama, ollamaCloud, openAI, chatGPT, anthropic
+    case ollamaCloud, openAI, chatGPT, anthropic, custom
     var id: Self { self }
     var title: String {
         switch self {
-        case .engrai: "ENGRAISERVER / Custom"
-        case .ollama: "Ollama"
         case .ollamaCloud: "Ollama Cloud"
         case .openAI: "OpenAI API"
         case .chatGPT: "ChatGPT Plan"
         case .anthropic: "Anthropic API"
+        case .custom: "Custom"
         }
     }
+    var icon: String {
+        switch self {
+            case .ollamaCloud: return "agents/ollama"
+            case .openAI: return "agents/openai"
+            case .chatGPT: return "agents/openai"
+            case .anthropic: return "agents/anthropic"
+            case .custom: return "pack/agent"
+        }
+    }
+    var isCustom: Bool { self == .custom }
     var connection: AgentConnection {
         switch self {
-        case .engrai: .init(name: title, kind: .chatCompletions, baseURL: "https://llm.engrai.app/v1", authentication: .bearer)
-        case .ollama: .init(name: title, kind: .openAI, baseURL: "http://localhost:11434/v1", authentication: .none)
         case .ollamaCloud: .init(name: title, kind: .openAI, baseURL: "https://ollama.com/v1", authentication: .bearer)
         case .openAI: .init(name: title, kind: .openAI, baseURL: "https://api.openai.com/v1", authentication: .bearer)
         case .chatGPT: .init(name: title, kind: .openAI, baseURL: "https://api.openai.com/v1", authentication: .chatGPT, model: "gpt-6.1-sol")
         case .anthropic: .init(name: title, kind: .anthropic, baseURL: "https://api.anthropic.com/v1", authentication: .anthropicKey)
+        case .custom: .init(name: title, kind: .chatCompletions, baseURL: "", authentication: .bearer)
         }
     }
 }
@@ -89,6 +98,15 @@ nonisolated struct AgentConnection: Codable, Equatable, Sendable {
         if base == "https://api.anthropic.com/v1", authentication == .anthropicKey { return "anthropic" }
         let hash = SHA256.hash(data: Data((base + "|" + authentication.rawValue).utf8))
         return "endpoint-" + hash.map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Hosted providers always need a credential; a custom server may not, in
+    /// which case an empty credential sends no authorization header.
+    var requiresCredential: Bool {
+        guard authentication != .none else { return false }
+        if authentication == .chatGPT { return true }
+        let base = (try? apiBaseURL().absoluteString) ?? ""
+        return ["https://api.openai.com/v1", "https://api.anthropic.com/v1", "https://ollama.com/v1"].contains(base)
     }
 
     var usesOpenAIExtensions: Bool {

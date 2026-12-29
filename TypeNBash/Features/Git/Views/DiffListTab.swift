@@ -241,7 +241,9 @@ private struct GitCommitHeader: View {
         }
         .frame(height: 24)
         .contentShape(Rectangle())
-        .help("\(commit.shortID) · \(commit.author) · \(commit.date.formatted(date: .abbreviated, time: .shortened))")
+        .help(
+            "\(commit.author) at \(commit.date.formatted(date: .abbreviated, time: .shortened)): \(commit.summary)"
+        )
     }
 }
 
