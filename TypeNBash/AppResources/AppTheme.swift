@@ -52,8 +52,8 @@ final class AppTheme {
     /// The diff palette for AppKit painters: the editor's change bars, the diff
     /// pane's gutter and row washes. SwiftUI reads `Color.diffAdded`/`diffRemoved`.
     var diffColors: GitDiffColors {
-        GitDiffColors(added: Self.nsColor(diffAddedCode) ?? Self.defaultDiffAdded,
-                      removed: Self.nsColor(diffRemovedCode) ?? Self.defaultDiffRemoved)
+        GitDiffColors(added: Self.nsColor(diffAddedCode)?.withAlphaComponent(1) ?? Self.defaultDiffAdded,
+                      removed: Self.nsColor(diffRemovedCode)?.withAlphaComponent(1) ?? Self.defaultDiffRemoved)
     }
     var diffAdded: Color { Color(nsColor: diffColors.added) }
     var diffRemoved: Color { Color(nsColor: diffColors.removed) }
@@ -159,6 +159,9 @@ final class AppTheme {
 /// `AppTheme.diffColors` makes one. The gutter marker uses each color as
 /// picked; the row behind it takes a light wash of the same hue.
 struct GitDiffColors: Equatable {
+    /// The one strength every changed-row wash paints at.
+    static let washAlpha: CGFloat = 0.16
+
     var added: NSColor
     var removed: NSColor
 }
@@ -192,11 +195,13 @@ extension Theme {
         // so they stay as semantic colors rather than baked-in hex.
         theme.text = .init(color: NSColor(Color.foreground))
         theme.background = .init(color: NSColor(palette.paneBackground))
-        theme.invisibles = .init(color: NSColor(Color.secondary.opacity(0.34)))
-        theme.lineHighlight = .init(color: NSColor(Color.accentColor.opacity(0.2)))
+        theme.invisibles = .init(color: NSColor(Color.secondary)
+            .withAlphaComponent(EditorThemeSlot.invisibles.washAlpha))
+        theme.lineHighlight = .init(color: NSColor(Color.accentColor)
+            .withAlphaComponent(EditorThemeSlot.lineHighlight.washAlpha))
         theme.insertionPoint = .init(color: .hex("#D6DEE8"), usesSystemSetting: false)
         theme.selection = .init(
-            color: NSColor(Color.accentColor.opacity(0.5)),
+            color: NSColor(Color.accentColor).withAlphaComponent(EditorThemeSlot.selection.washAlpha),
             usesSystemSetting: false
         )
         // Syntax colors track Xcode's "Midnight" theme. `SyntaxType` has ten

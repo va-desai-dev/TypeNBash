@@ -397,7 +397,7 @@ final class StickyHeaderView: NSView {
         if let scroll = editor.enclosingScrollView, scroll.rulersVisible,
            let ruler = scroll.verticalRulerView as? LineNumberView, ruler.showsNumbers,
            convert(event.locationInWindow, from: nil).x < ruler.ruleThickness,
-           let range = ruler.foldableRanges[lineNumber] {
+           let range = ruler.foldableRange(at: lineNumber) {
             ruler.onToggleFold?(range)
         } else {
             editor.scrollRangeToVisible(lineRange)

@@ -44,6 +44,8 @@ class LayoutManager: NSLayoutManager, InvisibleDrawing, ValidationIgnorable {
     
     let lineEndingScanner: LineEndingScanner
     var foldedRanges: [NSRange] = []
+    /// Vertical space before the first character of each expanded change.
+    var inlineHeights: [Int: CGFloat] = [:]
     
     var usesAntialias = true
     
@@ -113,6 +115,11 @@ class LayoutManager: NSLayoutManager, InvisibleDrawing, ValidationIgnorable {
         var usedRect = usedRect
         usedRect.size.height = self.lineHeight
         
+        // A deletion at EOF can precede the trailing insertion point, even in an empty file.
+        if !inlineHeights.isEmpty, let height = inlineHeights[lineEndingScanner.length] {
+            fragmentRect.origin.y += height
+            usedRect.origin.y += height
+        }
         super.setExtraLineFragmentRect(fragmentRect, usedRect: usedRect, textContainer: container)
     }
     
@@ -267,6 +274,12 @@ extension LayoutManager: NSLayoutManagerDelegate {
         lineFragmentRect.pointee.size.height = self.lineHeight
         lineFragmentUsedRect.pointee.size.height = self.lineHeight
         
+        // Move only the first fragment. TextKit flows wrapped and subsequent rows from here.
+        if !inlineHeights.isEmpty, let height = inlineHeights[characterIndexForGlyph(at: glyphRange.location)] {
+            lineFragmentRect.pointee.origin.y += height
+            lineFragmentUsedRect.pointee.origin.y += height
+        }
+
         // vertically center the glyphs in the line fragment
         baselineOffset.pointee = self.baselineOffset(for: textContainer.layoutOrientation)
         

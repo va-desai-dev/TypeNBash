@@ -28,9 +28,10 @@ struct EditorViewportIntegrationChecks {
         }
         let model = FileBrowserModel()
         let session = EditorSession()
-        let split = ProjectSplitView<WorkspacePane, FilePathBar, EmptyView, EmptyView>.Controller(
+        let split = ProjectSplitView<WorkspacePane, FilePathBar<EmptyView>, EmptyView, EmptyView>.Controller(
             editor: WorkspacePane(model: model, session: session, showsBrowser: .constant(false)),
-            header: FilePathBar(model: model, session: session), footer: EmptyView(), console: EmptyView())
+            header: FilePathBar(model: model, session: session, tab: .files, pane: .navigation,
+                                showingContent: false, diff: nil, highlightedGitFile: nil) { EmptyView() }, footer: EmptyView(), console: EmptyView())
         let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 800, height: 500),
                               styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -190,6 +191,61 @@ struct EditorViewportIntegrationChecks {
             try? await Task.sleep(for: .milliseconds(50))
         }
         precondition(row.declaration?.string == "    struct After {", "Reparse left the old declaration pinned")
+        let source = "struct Example {\n" + String(repeating: "    // support\n", count: 70)
+            + "    // target\n    func foo() {\n" + String(repeating: "        // hidden\n", count: 80)
+            + "    }\n}\n" + String(repeating: "// end\n", count: 90)
+        model.updatePreviewText(source)
+        await settle()
+        await settle()
+        let ruler = view.enclosingScrollView!.verticalRulerView as! LineNumberView
+        let layout = view.layoutManager as! LayoutManager
+        let caret = (source as NSString).range(of: "target").upperBound
+        view.window?.makeFirstResponder(view)
+        view.setSelectedRange(NSRange(location: caret, length: 0))
+        ruler.onToggleFold?(ruler.foldableRange(at: 73)!)
+        let targetY = view.boundingRect(for: NSRange(location: caret - 1, length: 1))!.minY - 150
+        clip.scroll(to: NSPoint(x: clip.bounds.minX, y: targetY - clip.contentInsets.top))
+        await settle()
+        let originalY = clip.bounds.minY + clip.contentInsets.top
+        let originalHeight = view.frame.height
+        let originalRow = row.frame.height
+        precondition(originalRow > 0 && row.lineNumber == 1)
+        let originalWidth = view.frame.width
+        var maxDrift: CGFloat = 0, maxHeightDelta: CGFloat = 0
+        var missing = 0, moved = 0, lost = 0
+        func sample() {
+            if ruler.foldableRange(at: 73) == nil || ruler.foldableRange(at: 1) == nil { missing += 1 }
+            if layout.foldedRanges.count != 1 || layout.foldedRanges.first != ruler.foldableRange(at: 73) { lost += 1 }
+            if row.frame.height != originalRow || view.frame.width != originalWidth { moved += 1 }
+            maxDrift = max(maxDrift, abs(clip.bounds.minY + clip.contentInsets.top - originalY))
+            maxHeightDelta = max(maxHeightDelta, abs(view.frame.height - originalHeight))
+        }
+        for _ in 0..<10 {
+            view.insertText("x", replacementRange: view.selectedRange())
+            sample()
+            try? await Task.sleep(for: .milliseconds(35))
+            sample()
+        }
+        for _ in 0..<100 {
+            try? await Task.sleep(for: .milliseconds(12))
+            sample()
+        }
+        precondition(missing == 0 && lost == 0 && moved == 0 && maxDrift < 1 && maxHeightDelta < 1,
+                     "Missing markers \(missing), lost folds \(lost), header shifts \(moved), drift \(maxDrift), height delta \(maxHeightDelta)")
+        print("Typing: missing markers \(missing), lost folds \(lost), header or width shifts \(moved), scroll drift \(maxDrift), document height delta \(maxHeightDelta), pinned height \(originalRow)")
+        let before = layout.foldedRanges[0]
+        let insertion = view.selectedRange().location
+        view.insertText("\n    // 🐝", replacementRange: view.selectedRange())
+        let shifted = NSRange(location: before.location + "\n    // 🐝".utf16.count, length: before.length)
+        precondition(ruler.foldableRange(at: 74) == shifted && layout.foldedRanges == [shifted])
+        await settle()
+        precondition(ruler.foldableRange(at: 74) == shifted && layout.foldedRanges == [shifted])
+        view.setSelectedRange(NSRange(insertion..<view.selectedRange().location))
+        view.deleteBackward(nil)
+        precondition(ruler.foldableRange(at: 73) == before && layout.foldedRanges == [before])
+        await settle()
+        precondition(ruler.foldableRange(at: 73) == before && layout.foldedRanges == [before])
+        print("PASS: collapsed blocks follow inserted and deleted lines across rescans")
         print("PASS: pinned declarations follow nested types, syntax colors, edits and magnification")
     }
 

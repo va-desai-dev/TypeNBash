@@ -36,6 +36,7 @@ final class FileBrowserModel {
     private(set) var isPreviewTruncated = false
     private(set) var hasUnsavedChanges = false
     private(set) var isSaving = false
+    private(set) var saveRevision = 0
     private(set) var saveError: String?
     /// True while an in-editor buffer has no file on disk yet (New File). Save
     /// must prompt for a name/extension rather than writing to `selectedFile`.
@@ -108,6 +109,7 @@ final class FileBrowserModel {
                 isSaving = false
                 guard generation == previewGeneration else { return }
                 savedPreviewText = contents
+                saveRevision &+= 1
                 hasUnsavedChanges = editedContents != contents
                 refreshEditorGitBaseline()
             } catch {

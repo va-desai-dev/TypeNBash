@@ -29,7 +29,8 @@ struct FindFocusIntegrationChecks {
         let host = NSHostingView(rootView: ProjectSplitView(hideConsole: .constant(true)) {
             WorkspacePane(model: model, session: session, showsBrowser: .constant(false))
         } header: {
-            FilePathBar(model: model, session: session)
+            FilePathBar(model: model, session: session, tab: .files, pane: .navigation,
+                        showingContent: false, diff: nil, highlightedGitFile: nil) { EmptyView() }
         } footer: {
             EmptyView()
         } console: {

@@ -25,6 +25,7 @@ struct Project: Identifiable, Codable, Hashable, Sendable {
     /// `nil` marks a project on this Mac.
     var sshProfileID: UUID?
     var lastOpened: Date
+    fileprivate var languageServerFolderID: String?
 
     init(
         id: UUID = UUID(),
@@ -41,6 +42,19 @@ struct Project: Identifiable, Codable, Hashable, Sendable {
     }
 
     var isLocal: Bool { sshProfileID == nil }
+
+    /// Validate a saved grant once on open. A new checkout can reuse an old path.
+    fileprivate func folderID(at root: URL) -> String? {
+        guard isLocal, root.isFileURL, root.standardizedFileURL.path == localDirectoryURL.path,
+              let values = try? root.resolvingSymlinksInPath().resourceValues(forKeys: [.volumeUUIDStringKey, .fileIdentifierKey]),
+              let volume = values.volumeUUIDString, let file = values.fileIdentifier else { return nil }
+        return "\(volume)/\(file)"
+    }
+
+    func trustsLanguageServers(at root: URL) -> Bool {
+        guard let languageServerFolderID else { return false }
+        return languageServerFolderID == folderID(at: root)
+    }
 
     /// Only meaningful for a local project; a remote path is resolved on the host.
     var localDirectoryURL: URL {
@@ -124,7 +138,12 @@ final class ProjectStore {
     func save(_ project: Project) -> Project? {
         guard var normalized = Self.normalized(project) else { return nil }
 
+        // Editing a name or saving a stale project snapshot cannot grant trust.
+        normalized.languageServerFolderID = nil
         if let index = projects.firstIndex(where: { $0.id == project.id }) {
+            if normalized.isLocal, normalized.directoryPath == projects[index].directoryPath {
+                normalized.languageServerFolderID = projects[index].languageServerFolderID
+            }
             // Preserve the existing recency; only `markOpened` advances it.
             normalized.lastOpened = projects[index].lastOpened
             projects[index] = normalized
@@ -133,6 +152,14 @@ final class ProjectStore {
         }
         persist()
         return normalized
+    }
+
+    func setLanguageServerTrust(_ enabled: Bool, for id: Project.ID, at root: URL) {
+        guard let index = projects.firstIndex(where: { $0.id == id && $0.isLocal }) else { return }
+        let folder = enabled ? projects[index].folderID(at: root) : nil
+        guard projects[index].languageServerFolderID != folder else { return }
+        projects[index].languageServerFolderID = folder
+        persist()
     }
 
     func delete(_ project: Project) {

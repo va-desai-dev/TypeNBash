@@ -6,6 +6,12 @@ struct TypeNBash: View {
 	let theme = AppTheme()
 
 	var body: some View {
+	  VStack(alignment: .center, spacing: 8) {
+	  } VStack(alignment: .center) {
+	    VStack(alignment: .center) {
+	      ForEach(AppTheme.allCases)
+	    }
+	  }
 		VStack {
 			ForEach(AppThemes.allCases) { theme in 
 				Text(theme.displayName)
@@ -29,3 +35,7 @@ struct TypeNBash: View {
 		}
 	}
 }
+sadasdsad
+asdasdasdd
+sdasdasd
+asdasdsad

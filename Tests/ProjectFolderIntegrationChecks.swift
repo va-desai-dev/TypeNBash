@@ -79,7 +79,29 @@ struct ProjectFolderIntegrationChecks {
         await wait(reopened)
         check(reopened.error != nil && restored.projects.count == 2 && session.activeProject?.id == savedID,
               "A file path cannot open or replace a project")
-        restored.delete(restored.recents[0])
+        let project = restored.recents[0]
+        check(!project.trustsLanguageServers(at: folder), "Legacy projects start untrusted")
+        restored.setLanguageServerTrust(true, for: project.id, at: folder)
+        var renamed = project
+        renamed.name = "New name"
+        let trusted = restored.save(renamed)!
+        check(trusted.trustsLanguageServers(at: folder) && !trusted.trustsLanguageServers(at: projectRoot),
+              "A display name change preserves approval only for the original directory")
+        check(!restored.projects.first(where: { $0.id == created.id })!.trustsLanguageServers(at: projectRoot),
+              "Approval does not affect another project")
+        let moved = root.appendingPathComponent("moved")
+        try fm.moveItem(at: folder, to: moved)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+        check(!trusted.trustsLanguageServers(at: folder), "A new directory at the old path cannot inherit approval")
+        try fm.removeItem(at: folder)
+        try fm.moveItem(at: moved, to: folder)
+        var repointed = trusted
+        repointed.directoryPath = projectRoot.path
+        restored.save(repointed)
+        check(!restored.save(trusted)!.trustsLanguageServers(at: folder), "Repointing clears approval even after a stale save")
+        restored.setLanguageServerTrust(true, for: project.id, at: folder)
+        restored.delete(trusted)
+        check(!ProjectStore(defaults: defaults).projects.contains { $0.id == project.id }, "Deleting a project forgets trust")
         check(try Data(contentsOf: legacyFile) == malformed, "Removing a recent project preserves files on disk")
         print("Project folder integration checks passed")
     }

@@ -201,9 +201,22 @@ struct EditorFindButton: View {
 
 struct EditorActionsMenu: View {
     let session: EditorSession
+    let model: FileBrowserModel
+    @State private var confirmingTrust = false
+    @State private var managingServers = false
 
     var body: some View {
         Menu {
+            if let root = model.languageRoot {
+                if session.language.trustedRoot == root {
+                    Button("Restart Language Servers") { session.language.restart() }
+                    Button("Disable Language Servers and Forget Trust") { session.language.setTrust(false, at: root) }
+                } else {
+                    Button("Enable Language Servers…") { confirmingTrust = true }
+                }
+                Button("Manage Language Servers…") { managingServers = true }
+                Divider()
+            }
             Button("Complete Word (⌃Space)") { session.perform(#selector(NSTextView.complete(_:))) }
             Button("Toggle Comment (⌘/)") { session.perform(#selector(EditorTextView.toggleComment(_:))) }
                 .disabled(session.syntaxController?.syntax.commentDelimiters.isEmpty ?? true)
@@ -229,7 +242,25 @@ struct EditorActionsMenu: View {
         .menuIndicator(.hidden)
         .help("Editor Actions")
         .accessibilityLabel("Editor Actions")
-        .disabled(session.mdViewSelection == .fancy)
+        .disabled(HeaderKind(model) == .markdown && session.mdViewSelection == .fancy)
+        #if DIRECT_DISTRIBUTION && !APP_STORE
+        .sheet(isPresented: $managingServers) {
+            VStack(alignment: .trailing, spacing: 0) {
+                Form { LanguageServerControls() }.formStyle(.grouped)
+                Button("Done") { managingServers = false }
+                    .keyboardShortcut(.defaultAction)
+                    .padding()
+            }
+            .frame(width: 560, height: 495)
+        }
+        #endif
+        .confirmationDialog("Trust this project for language servers?", isPresented: $confirmingTrust) {
+            if let root = model.languageRoot {
+                Button("Trust and Enable for This Project") { session.language.setTrust(true, at: root) }
+            }
+        } message: {
+            Text("Language servers can download dependencies and run tools and project code in \(model.languageRoot?.path ?? "this folder"). Enable only for projects you trust.")
+        }
     }
 }
 
@@ -363,6 +394,13 @@ struct EditorStatusItems: View {
 
     var body: some View {
         Text(session.position)
+        if !session.language.status.isEmpty {
+            Text(session.language.status).lineLimit(1).truncationMode(.middle).help(session.language.status)
+        } else if !session.language.diagnostics.isEmpty {
+            let issues = session.language.diagnostics
+            Label(issues.count == 1 ? "1 issue" : "\(issues.count) issues", systemImage: "xmark.octagon.fill")
+                .foregroundStyle(.red)
+        }
         Spacer()
         EditorDocumentKindLabel(model: model, session: session)
         Spacer()

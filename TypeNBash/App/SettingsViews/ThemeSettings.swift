@@ -82,13 +82,16 @@ enum EditorThemeSlot: CaseIterable, Identifiable {
         }
     }
 
-    /// Whether the picker offers opacity. The card sits on an opaque window,
-    /// and the diff colors are washed to a fixed strength, so a translucent
-    /// pick would only wash them out further.
-    var supportsOpacity: Bool {
+    /// The fixed opacity the theme paints this slot at. Every pick is stored
+    /// opaque; slots drawn over or behind text are washed here so a user color
+    /// can never bury the code. (Diff colors stay opaque for the gutter bars and
+    /// are washed at their row fills with `GitDiffColors.washAlpha`.)
+    var washAlpha: CGFloat {
         switch self {
-        case .background, .diffAdded, .diffRemoved: false
-        default: true
+            case .selection: 0.3
+            case .lineHighlight: 0.1
+            case .invisibles: 0.34
+        default: 1
         }
     }
 
@@ -128,11 +131,11 @@ enum EditorThemeSlot: CaseIterable, Identifiable {
         // on, so the window gradient shows through the editor too.
         case .text: theme.text.color = NSColor(Color.foreground)
         case .background: theme.background.color = NSColor(AppTheme.shared.paneBackground)
-        case .invisibles: theme.invisibles.color = color
-        case .lineHighlight: theme.lineHighlight.color = color
+        case .invisibles: theme.invisibles.color = color.withAlphaComponent(washAlpha)
+        case .lineHighlight: theme.lineHighlight.color = color.withAlphaComponent(washAlpha)
         // A user-picked caret or selection color must win over the system one.
         case .insertionPoint: theme.insertionPoint = .init(color: color, usesSystemSetting: false)
-        case .selection: theme.selection = .init(color: color, usesSystemSetting: false)
+        case .selection: theme.selection = .init(color: color.withAlphaComponent(washAlpha), usesSystemSetting: false)
         case .keywords: theme.keywords.color = color
         case .commands: theme.commands.color = color
         case .types: theme.types.color = color
@@ -435,13 +438,16 @@ struct EditorThemeControls: View {
     private func row(for slot: EditorThemeSlot) -> some View {
         let code = overrides.colorCode(for: slot)
         let fallback = slot.color(in: .TypeNBash(colorScheme))
-        let selection = Binding<Color>(
-            get: { Color(nsColor: overrides.color(for: slot) ?? fallback) },
-            set: { code.wrappedValue = NSColor($0).sRGBColorCode }
+        let selection = Binding<NSColor>(
+            // Show the opaque base hue, not the washed color the editor paints.
+            get: { (overrides.color(for: slot) ?? fallback).withAlphaComponent(1) },
+            set: { code.wrappedValue = $0.sRGBColorCode }
         )
 
         return HStack {
-            ColorPicker(slot.label, selection: selection, supportsOpacity: slot.supportsOpacity)
+            Text(slot.label)
+            Spacer()
+            TextColorPicker(selectedColor: selection, labelStyle: .capsule)
             if code.wrappedValue != nil {
                 Button("Reset", systemImage: "arrow.uturn.backward") {
                     code.wrappedValue = nil

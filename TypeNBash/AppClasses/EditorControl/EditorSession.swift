@@ -7,8 +7,11 @@ import TextEditing
 /// or another window through the application-wide responder chain.
 @Observable final class EditorSession {
     @ObservationIgnored weak var textView: EditorTextView?
+    let language = EditorLanguageService()
+
     @ObservationIgnored weak var csvDataset: CSVDataset?
     @ObservationIgnored var commitCSVEdit: (() -> Void)?
+
     var mdViewSelection: MDViewStyle = .fancy
     var markdownFinder: MarkdownFindController?
     var findTextView: NSTextView? { markdownFinder?.textView ?? textView }

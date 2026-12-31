@@ -16,6 +16,7 @@ import Invisible
 import SyntaxFormat
 import SyntaxParsers
 import SwiftUI
+import StringUtils
 
 /// The source editor behind the file preview pane.
 struct CodeEditorTextView: NSViewRepresentable {
@@ -27,6 +28,9 @@ struct CodeEditorTextView: NSViewRepresentable {
     var savedText: String? = nil
     var comparesWithGit = true
     var sourceNavigationID: UUID? = nil
+    var browser: FileBrowserModel? = nil
+    var languageRoot: URL? = nil
+    var saveRevision = 0
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -44,7 +48,6 @@ struct CodeEditorTextView: NSViewRepresentable {
         let lineEnding = text.lineEndingRanges().majorValue() ?? .lf
         let scanner = LineEndingScanner(textStorage: textStorage, lineEnding: lineEnding)
         let textView = EditorTextView(textStorage: textStorage, lineEndingScanner: scanner)
-
         textView.delegate = context.coordinator
         textView.lineEnding = lineEnding
         textView.usesRuler = true
@@ -57,7 +60,6 @@ struct CodeEditorTextView: NSViewRepresentable {
         textView.highlightsBraces = true
         textView.isEditable = true
         textView.shownInvisibles = Set(Invisible.allCases)
-        textView.completionWordTypes = [.document, .syntax]
         textView.indentsWithTabKey = true
         textView.commentsOutAfterIndent = true
         textView.appendsCommentSpacer = true
@@ -67,6 +69,8 @@ struct CodeEditorTextView: NSViewRepresentable {
         textView.isAutomaticTextReplacementEnabled = false
         textView.isAutomaticSpellingCorrectionEnabled = false
         textView.isContinuousSpellCheckingEnabled = false
+        textView.isGrammarCheckingEnabled = false
+        textView.isAutomaticTextCompletionEnabled = false
         textView.smartInsertDeleteEnabled = false
         textView.writingToolsBehavior = .none
         textView.isAutomaticDataDetectionEnabled = false
@@ -80,6 +84,7 @@ struct CodeEditorTextView: NSViewRepresentable {
         // Keep magnification available to the discrete Editor Actions commands only.
         scrollView.allowsMagnification = false
         let canvas = CodeCanvasView(textView: textView)
+        canvas.reservesIssueSpace = languageRoot != nil
         scrollView.documentView = canvas
         let ruler = LineNumberView(
             textView: textView,
@@ -90,7 +95,6 @@ struct CodeEditorTextView: NSViewRepresentable {
         scrollView.verticalRulerView = ruler
 
         if let layoutManager = textView.layoutManager as? LayoutManager {
-            ruler.foldableRanges = FoldScanner.scanBraces(in: textView.string)
             ruler.onToggleFold = { [weak ruler, weak textView, weak layoutManager] range in
                 guard let ruler, let textView, let layoutManager else { return }
 
@@ -104,6 +108,8 @@ struct CodeEditorTextView: NSViewRepresentable {
 
                 layoutManager.invalidateGlyphs(forCharacterRange: range, changeInLength: 0, actualCharacterRange: nil)
                 layoutManager.invalidateLayout(forCharacterRange: range, actualCharacterRange: nil)
+                if !textView.inlineChanges.isEmpty { textView.layoutInlineChanges() }
+                textView.issueOverlay?.needsLayout = true
                 textView.needsDisplay = true
                 ruler.needsDisplay = true
             }
@@ -114,10 +120,13 @@ struct CodeEditorTextView: NSViewRepresentable {
         context.coordinator.textView = textView
         session.markdownFinder?.detach()
         session.textView = textView
+        context.coordinator.refreshFolding()
         textStorage.delegate = context.coordinator
         context.coordinator.configureSyntax(for: fileURL, textStorage: textStorage, theme: textView.theme)
         context.coordinator.updateSelection()
         context.coordinator.updateChanges(savedText: savedText ?? text, fileURL: comparesWithGit ? fileURL : nil)
+        session.language.attach(textView, editor: session, url: fileURL, browser: browser,
+                                root: languageRoot, saveRevision: saveRevision)
         session.applySourceNavigation(to: textView, fileURL: fileURL)
 
         return scrollView
@@ -130,7 +139,9 @@ struct CodeEditorTextView: NSViewRepresentable {
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         guard let canvas = scrollView.documentView as? CodeCanvasView else { return }
         let textView = canvas.textView
+        if session.textView !== textView { session.textView = textView }
 
+        canvas.reservesIssueSpace = languageRoot != nil
         context.coordinator.text = $text
         options.apply(to: canvas)
 
@@ -138,8 +149,9 @@ struct CodeEditorTextView: NSViewRepresentable {
         if textView.string != text {
             let selection = textView.selectedRange()
             (textView.layoutManager as? LayoutManager)?.foldedRanges.removeAll()
+            textView.inlineChanges = [:]
             textView.string = text
-            (scrollView.verticalRulerView as? LineNumberView)?.foldableRanges = FoldScanner.scanBraces(in: text)
+            context.coordinator.refreshFolding()
             let length = (text as NSString).length
             let location = min(selection.location, length)
             textView.setSelectedRange(NSRange(location: location, length: min(selection.length, length - location)))
@@ -155,6 +167,7 @@ struct CodeEditorTextView: NSViewRepresentable {
         if textView.theme != theme {
             textView.theme = theme
             context.coordinator.updateTheme(theme)
+            if !textView.inlineChanges.isEmpty { textView.layoutInlineChanges() }
         }
         // The change bars share the diff pane's colors.
         (scrollView.verticalRulerView as? LineNumberView)?.diffColors = AppTheme.shared.diffColors
@@ -163,6 +176,8 @@ struct CodeEditorTextView: NSViewRepresentable {
         context.coordinator.configureSyntax(for: fileURL, textStorage: textView.textStorage, theme: theme)
         context.coordinator.updateChanges(savedText: savedText ?? context.coordinator.savedText,
                                           fileURL: comparesWithGit ? fileURL : nil)
+        session.language.attach(textView, editor: session, url: fileURL, browser: browser,
+                                root: languageRoot, saveRevision: saveRevision)
         session.applySourceNavigation(to: textView, fileURL: fileURL)
     }
 
@@ -197,7 +212,10 @@ struct CodeEditorTextView: NSViewRepresentable {
         private var changeTask: Task<Void, Never>?
         private var changeFileURL: URL?
         private(set) var savedText = ""
-        private var comparedText: String?
+        private var foldingTask: Task<Void, Never>?
+        private var invalidatedFold = false
+        private var revision = 0
+        private var comparedRevision: Int?
 
         init(text: Binding<String>, session: EditorSession) {
             self.text = text
@@ -210,7 +228,7 @@ struct CodeEditorTextView: NSViewRepresentable {
         }
 
         func updateChanges(savedText: String, fileURL: URL?) {
-            guard self.savedText != savedText || changeFileURL != fileURL || comparedText != textView?.string else { return }
+            guard self.savedText != savedText || changeFileURL != fileURL || comparedRevision != revision else { return }
             self.savedText = savedText
             changeFileURL = fileURL
             refreshChanges()
@@ -218,12 +236,11 @@ struct CodeEditorTextView: NSViewRepresentable {
 
         @objc private func refreshChanges() {
             changeTask?.cancel()
-            guard let textView else { return }
-            let contents = textView.string
-            comparedText = contents
+            comparedRevision = revision
             let baseline = savedText, url = changeFileURL
             changeTask = Task { [weak self, changeService] in
                 do { try await Task.sleep(for: .milliseconds(180)) } catch { return }
+                guard let contents = self?.textView?.string.immutable else { return }
                 let changes = await changeService.changes(text: contents, savedText: baseline, fileURL: url)
                 guard !Task.isCancelled, let self, self.ownsSession else { return }
                 (self.textView?.enclosingScrollView?.verticalRulerView as? LineNumberView)?.lineChanges = changes
@@ -232,10 +249,13 @@ struct CodeEditorTextView: NSViewRepresentable {
 
         func stopChanges() {
             changeTask?.cancel()
+            foldingTask?.cancel()
+            if let textView { session.language.detach(textView) }
             NotificationCenter.default.removeObserver(self)
         }
 
         func textViewDidChangeSelection(_ notification: Notification) {
+            if ownsSession { session.language.dismiss() }
             updateSelection()
         }
 
@@ -274,31 +294,33 @@ struct CodeEditorTextView: NSViewRepresentable {
             self.text.wrappedValue = textView.string
             self.syntaxController?.parseIfNeeded()
             refreshChanges()
-            refreshFolding(in: textView)
+            refreshFolding()
+            if let editor = self.textView, !editor.inlineChanges.isEmpty { editor.layoutInlineChanges() }
             updateSelection()
         }
 
 
-        private func refreshFolding(in textView: NSTextView) {
-            guard
-                let rulerView = textView.enclosingScrollView?.verticalRulerView as? LineNumberView,
-                let layoutManager = textView.layoutManager as? LayoutManager
-            else { return }
-
-            let updatedRanges = FoldScanner.scanBraces(in: textView.string)
-            rulerView.foldableRanges = updatedRanges
-
-            // Edits that move a brace invalidate the corresponding fold.
-            guard !layoutManager.foldedRanges.isEmpty else { return }
-            let validRanges = Set(updatedRanges.values)
-            let previousCount = layoutManager.foldedRanges.count
-            layoutManager.foldedRanges.removeAll { !validRanges.contains($0) }
-            guard layoutManager.foldedRanges.count != previousCount else { return }
-
-            let fullRange = NSRange(location: 0, length: (textView.string as NSString).length)
-            layoutManager.invalidateGlyphs(forCharacterRange: fullRange, changeInLength: 0, actualCharacterRange: nil)
-            layoutManager.invalidateLayout(forCharacterRange: fullRange, actualCharacterRange: nil)
-            textView.needsDisplay = true
+        func refreshFolding() {
+            if invalidatedFold, let textView, let layout = textView.layoutManager {
+                invalidatedFold = false
+                let range = NSRange(location: 0, length: textView.textStorage?.length ?? 0)
+                layout.invalidateGlyphs(forCharacterRange: range, changeInLength: 0, actualCharacterRange: nil)
+                layout.invalidateLayout(forCharacterRange: range, actualCharacterRange: nil)
+            }
+            foldingTask?.cancel()
+            foldingTask = Task { [weak self] in
+                do { try await Task.sleep(for: .milliseconds(90)) } catch { return }
+                guard let source = self?.textView?.string.immutable else { return }
+                let index = await FoldIndex.scan(source)
+                guard !Task.isCancelled, let self, self.ownsSession else { return }
+                guard let view = self.textView, let ruler = view.enclosingScrollView?.verticalRulerView as? LineNumberView,
+                      let layout = view.layoutManager as? LayoutManager else { return }
+                ruler.folds = index
+                // A structural edit can pair a surviving brace with a different partner.
+                for fold in layout.foldedRanges where !index.ranges(intersecting: NSRange(location: fold.location, length: 0)).contains(fold) {
+                    ruler.onToggleFold?(fold)
+                }
+            }
         }
 
         // MARK: Syntax highlighting
@@ -376,37 +398,25 @@ struct CodeEditorTextView: NSViewRepresentable {
 
         // MARK: NSTextStorageDelegate
 
+        func textStorage(_ storage: NSTextStorage, willProcessEditing mask: NSTextStorageEditActions,
+                         range rangeAfterEdit: NSRange, changeInLength delta: Int) {
+            guard mask.contains(.editedCharacters), let textView else { return }
+            revision &+= 1
+            session.language.edited(textView, range: rangeAfterEdit, delta: delta)
+            let edit = FoldEdit(range: rangeAfterEdit, delta: delta)
+            if let layout = textView.layoutManager as? LayoutManager, !layout.foldedRanges.isEmpty {
+                let count = layout.foldedRanges.count
+                layout.foldedRanges = layout.foldedRanges.compactMap { edit.applying(to: $0, collapsed: true) }
+                if layout.foldedRanges.count != count { invalidatedFold = true }
+            }
+            (textView.enclosingScrollView?.verticalRulerView as? LineNumberView)?.noteFoldEdit(edit)
+            foldingTask?.cancel()
+        }
+
         func textStorage(_ textStorage: NSTextStorage, didProcessEditing editedMask: NSTextStorageEditActions, range editedRange: NSRange, changeInLength delta: Int) {
             guard editedMask.contains(.editedCharacters) else { return }
             self.syntaxController?.invalidate(in: editedRange, changeInLength: delta)
         }
-    }
-}
-
-enum FoldScanner {
-    static func scanBraces(in string: String) -> [Int: NSRange] {
-        let nsString = string as NSString
-        var result: [Int: NSRange] = [:]
-        var stack: [(line: Int, charIndex: Int)] = []
-        var currentLine = 1
-
-        for i in 0..<nsString.length {
-            let ch = nsString.character(at: i)
-            if ch == 10 { // '\n'
-                currentLine += 1
-            } else if ch == 123 { // '{'
-                stack.append((line: currentLine, charIndex: i))
-            } else if ch == 125, let open = stack.popLast() { // '}'
-                if currentLine > open.line {
-                    let foldStart = open.charIndex + 1
-                    let foldLength = i - foldStart
-                    if foldLength > 0 {
-                        result[open.line] = NSRange(location: foldStart, length: foldLength)
-                    }
-                }
-            }
-        }
-        return result
     }
 }
 

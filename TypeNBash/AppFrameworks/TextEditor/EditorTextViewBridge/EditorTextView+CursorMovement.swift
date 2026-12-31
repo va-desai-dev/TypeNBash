@@ -101,11 +101,14 @@ extension EditorTextView {
     
     /// Moves the cursor up to the upper visual line (↑ / ^P).
     override func moveUp(_ sender: Any?) {
-        
+        if self.completionOverlay?.isVisible == true {
+            self.completionOverlay?.moveSelection(delta: -1)
+            return
+        }
         guard self.hasMultipleInsertions else {
             return super.moveUp(sender)
         }
-        
+
         self.moveCursors(affinity: .downstream) { range in
             self.upperInsertionLocation(of: range.lowerBound)
         }
@@ -127,11 +130,15 @@ extension EditorTextView {
     
     /// Moves the cursor down to the lower visual line (↓ / ^N).
     override func moveDown(_ sender: Any?) {
+        if self.completionOverlay?.isVisible == true {
+            self.completionOverlay?.moveSelection(delta: 1)
+            return
+        }
         
         guard self.hasMultipleInsertions else {
             return super.moveDown(sender)
         }
-        
+
         self.moveCursors(affinity: .downstream) { range in
             self.lowerInsertionLocation(of: range.upperBound)
         }

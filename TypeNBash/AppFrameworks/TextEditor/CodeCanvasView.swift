@@ -4,6 +4,10 @@ import AppKit
 /// lines are laid out, including horizontally when wrapping is disabled.
 final class CodeCanvasView: NSView {
     let textView: EditorTextView
+    let issues = EditorIssueOverlay(frame: .zero)
+    var reservesIssueSpace = false {
+        didSet { if oldValue != reservesIssueSpace { needsLayout = true } }
+    }
 
     override var isFlipped: Bool { true }
 
@@ -13,6 +17,7 @@ final class CodeCanvasView: NSView {
         textView.autoresizingMask = []
         textView.textContainer?.widthTracksTextView = false
         addSubview(textView)
+        addSubview(issues)
         textView.postsFrameChangedNotifications = true
         NotificationCenter.default.addObserver(self, selector: #selector(textFrameChanged),
                                                name: NSView.frameDidChangeNotification, object: textView)
@@ -51,6 +56,8 @@ final class CodeCanvasView: NSView {
     // without resizing the clip view. Ignore ordinary scrolling.
     @objc private func viewportChanged() {
         if viewportSize != textView.minSize { needsLayout = true }
+        if textView.languageInfo != nil { textView.languageService?.cancelHover() }
+        issues.followViewport()
     }
 
     private var viewportSize: NSSize {
@@ -63,6 +70,7 @@ final class CodeCanvasView: NSView {
     override func layout() {
         super.layout()
         fitViewport()
+        issues.followViewport()
     }
 
     private func fitViewport() {
@@ -73,7 +81,9 @@ final class CodeCanvasView: NSView {
         // Set the line width independently of the view frame, as in a page
         // canvas. TextKit can reflow without scrolling to a different glyph.
         if textView.wrapsLines, let container = textView.textContainer {
-            let lineWidth = max(1, width - 2 * textView.textContainerInset.width)
+            // Keep the compact issue icon clear of wrapped code. Receiving
+            // diagnostics never changes the wrapping width.
+            let lineWidth = max(1, width - 2 * textView.textContainerInset.width - (reservesIssueSpace ? 14 : 0))
             if container.size.width != lineWidth { container.size.width = lineWidth }
         }
         if previous != minimum { textView.minSize = minimum }
@@ -81,11 +91,13 @@ final class CodeCanvasView: NSView {
         if textView.wrapsLines || size.width <= previous.width || size.width < width { size.width = width }
         if size.height <= previous.height || size.height < height { size.height = height }
         if size != textView.frame.size { textView.setFrameSize(size) }
+        if !textView.inlineChanges.isEmpty { textView.layoutInlineChanges() }
     }
 
     // Publish growth before the editor asks AppKit to reveal a new caret.
     @objc private func textFrameChanged() {
         if textView.frame.origin != .zero { textView.setFrameOrigin(.zero) }
         if frame.size != textView.frame.size { setFrameSize(textView.frame.size) }
+        issues.followViewport()
     }
 }

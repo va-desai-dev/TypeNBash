@@ -12,7 +12,7 @@ struct ContentView: View {
     var body: some View {
         Group {
             if let project = router.session.activeProject {
-                ProjectWorkspaceView(session: router.session)
+                ProjectWorkspaceView(session: router.session, projects: router.projects.store)
                     .id(project.id)
             }
         }
@@ -23,6 +23,7 @@ struct ContentView: View {
 /// Lives for one project. Editor, comparison and console state end with it.
 struct ProjectWorkspaceView: View {
     let session: WindowSession
+    let projects: ProjectStore
     @Environment(\.dismiss) private var dismiss
     @State private var editorSession: EditorSession
     @State private var terminalController = TerminalController()
@@ -41,8 +42,9 @@ struct ProjectWorkspaceView: View {
     @State private var clickedPush = false
 
 
-    init(session: WindowSession) {
+    init(session: WindowSession, projects: ProjectStore) {
         self.session = session
+        self.projects = projects
         let editor = EditorSession()
         _editorSession = State(initialValue: editor)
         _search = State(initialValue: ProjectSearchModel(session: session, editor: editor))
@@ -205,6 +207,9 @@ struct ProjectWorkspaceView: View {
     var body: some View {
         canvas
         .gitPresentation(git)
+        .onChange(of: projects.projects.first { $0.id == session.activeProject?.id }, initial: true) { _, project in
+            editorSession.language.restoreTrust(for: project, at: session.rootDirectory, in: projects)
+        }
         .projectSearchLifecycle(search, buffer: session.fileBrowser.searchText) { selectedTab = .search }
         // Deletes, renames and moves in the file browser show up in Changes.
         .onChange(of: session.fileBrowser.workTreeRevision) { git.invalidate(from: .files) }

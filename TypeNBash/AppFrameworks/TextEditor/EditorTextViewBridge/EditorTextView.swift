@@ -90,7 +90,14 @@ final class EditorTextView: NSTextView, CurrentLineHighlighting, MultiCursorEdit
     var theme: Theme?  { didSet { self.applyTheme() } }
     
     var isAutomaticSymbolBalancingEnabled = false
-    var isAutomaticCompletionEnabled = false
+    var isAutomaticCompletionEnabled = false {
+        didSet {
+            if oldValue && !isAutomaticCompletionEnabled {
+                completionDebouncer.cancel()
+                languageService?.dismiss()
+            }
+        }
+    }
     var isAutomaticIndentEnabled = false
     var isAutomaticPeriodSubstitutionEnabled = false  { didSet { self.invalidateAutomaticPeriodSubstitution() } }
     var isAutomaticTabExpansionEnabled = false
@@ -105,7 +112,6 @@ final class EditorTextView: NSTextView, CurrentLineHighlighting, MultiCursorEdit
     var quoteDelimiters: [Syntax.PairDelimiter] = []  { didSet { self.invalidateQuotePairs() } }
     var indentTokens: [IndentToken] = []
     var syntaxCompletionWords: [Syntax.CompletionWord] = []
-    var completionWordTypes: CompletionWordTypes = []
     
     var showsPageGuide = false  { didSet { self.setNeedsDisplay(self.frame, avoidAdditionalLayout: true) } }
     var pageGuideColumn: Int = 80  { didSet { self.setNeedsDisplay(self.frame, avoidAdditionalLayout: true)} }
@@ -140,8 +146,6 @@ final class EditorTextView: NSTextView, CurrentLineHighlighting, MultiCursorEdit
     private static let textContainerInset = NSSize(width: 4, height: 6)
     
     private let minimumNonContiguousLayoutLength = 5_000_000
-    private let minimumAutomaticCompletionLength = 3
-    private let automaticCompletionDelay: TimeInterval = 0.25
     
     private let textFinder = TextFinder()
     
@@ -152,6 +156,16 @@ final class EditorTextView: NSTextView, CurrentLineHighlighting, MultiCursorEdit
     private var isTypingPairedQuotes = false
     
     private var mouseDownPoint: NSPoint = .zero
+    var inlineChanges: [Int: InlineChange] = [:] {
+        didSet {
+            for (line, change) in oldValue where change.removed !== inlineChanges[line]?.removed {
+                change.removed?.removeFromSuperview()
+            }
+            layoutInlineChanges()
+            needsUpdateInsertionIndicators = true
+        }
+    }
+
     private var needsUpdateInsertionIndicators = false
 
     private var cachedContextMenu: NSMenu?
@@ -159,11 +173,51 @@ final class EditorTextView: NSTextView, CurrentLineHighlighting, MultiCursorEdit
     
     private var textHighlightColor: NSColor = .controlAccentColor
     private var instanceHighlightTask: Task<Void, any Error>?
-    
-    private var isShowingCompletion = false
-    private var partialCompletionWord: String?
-    private lazy var completionDebouncer = Debouncer { [weak self] in self?.performCompletion() }
-    
+
+    weak var languageService: EditorLanguageService?
+    var completionOverlay: CompletionOverlay? { languageService?.overlay }
+    private var hoverTracking: NSTrackingArea?
+    var issueOverlay: EditorIssueOverlay? { (superview as? CodeCanvasView)?.issues }
+    var languageInfo: NSTextField?
+
+    private lazy var completionDebouncer = Debouncer { [weak self] in
+        self?.languageService?.complete(manual: false)
+    }
+
+    @objc private func goToDefinition(_ sender: Any?) {
+        // Since EditorTextView IS the NSTextView, use `self.selectedRange()` directly.
+        // Replace `language` below with whatever property or delegate holds your language handler:
+        languageService?.definition(at: self.selectedRange().location)
+    }
+
+
+    override func complete(_ sender: Any?) {
+        completionDebouncer.cancel()
+        languageService?.complete(manual: true)
+    }
+
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverTracking { removeTrackingArea(hoverTracking) }
+        let tracking = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                      owner: self, userInfo: nil)
+        addTrackingArea(tracking)
+        hoverTracking = tracking
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        guard let languageService, languageService.opened else { return }
+        let point = convert(event.locationInWindow, from: nil)
+        languageService.hover(at: characterIndexForInsertion(at: point))
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        languageService?.cancelHover()
+        super.mouseExited(with: event)
+    }
+
     private lazy var trimTrailingWhitespaceTask = Debouncer { [weak self] in
         guard let self, !self.hasMarkedText() else { return }
         self.trimTrailingWhitespace(keepingEditingPoint: true)
@@ -173,7 +227,6 @@ final class EditorTextView: NSTextView, CurrentLineHighlighting, MultiCursorEdit
     private var windowOpacityObserver: NSKeyValueObservation?
     private var keyStateObservers: [any NSObjectProtocol] = []
     private var undoObservers: [any NSObjectProtocol] = []
-    
     
     // MARK: Lifecycle
     
@@ -338,6 +391,8 @@ final class EditorTextView: NSTextView, CurrentLineHighlighting, MultiCursorEdit
     override func resignFirstResponder() -> Bool {
         
         guard super.resignFirstResponder() else { return false }
+        completionDebouncer.cancel()
+        languageService?.dismiss()
         
         defer {
             self.invalidateInsertionIndicatorDisplayMode()
@@ -437,7 +492,12 @@ final class EditorTextView: NSTextView, CurrentLineHighlighting, MultiCursorEdit
     
     override func mouseDown(with event: NSEvent) {
         
+        issueOverlay?.collapse()
         self.mouseDownPoint = self.convert(event.locationInWindow, from: nil)
+        if event.modifierFlags.contains(.command), let languageService, languageService.opened {
+            languageService.definition(at: characterIndexForInsertion(at: mouseDownPoint))
+            return
+        }
         self.isPerformingRectangularSelection = event.modifierFlags.contains(.option)
         self.needsUpdateInsertionIndicators = true  // to draw dummy indicator for proper one while selecting
         
@@ -472,18 +532,21 @@ final class EditorTextView: NSTextView, CurrentLineHighlighting, MultiCursorEdit
         
         self.isPerformingRectangularSelection = false
     }
-    
-    
+
     /// The Esc key is pressed.
     override func cancelOperation(_ sender: Any?) {
-        
+        completionDebouncer.cancel()
+        let hadPopup = completionOverlay?.isVisible == true || languageInfo != nil || issueOverlay?.expandedLine != nil
+        languageService?.dismiss()
+        if hadPopup { return }
+
         // exit multi-cursor mode
         if self.hasMultipleInsertions {
             self.selectedRange = self.insertionRanges.first!
             self.scrollRangeToVisible(self.selectedRange)
             return
         }
-        
+
         // -> NSTextView doesn't implement `cancelOperation(_:)`. (macOS 10.14)
     }
     
@@ -491,7 +554,13 @@ final class EditorTextView: NSTextView, CurrentLineHighlighting, MultiCursorEdit
     override func didChangeText() {
         
         super.didChangeText()
-        
+
+        if isAutomaticCompletionEnabled, !self.hasMarkedText() {
+            self.completionDebouncer.schedule(delay: .milliseconds(80))
+        } else {
+            self.completionDebouncer.cancel()
+        }
+
         self.invalidateNonContiguousLayout()
         
         self.needsUpdateLineHighlight = true
@@ -573,22 +642,17 @@ final class EditorTextView: NSTextView, CurrentLineHighlighting, MultiCursorEdit
         }
         
         super.insertText(plainString, replacementRange: replacementRange)
-        
-        // auto completion
-        if self.isAutomaticCompletionEnabled {
-            if !self.hasMarkedText(),
-               self.rangeForUserCompletion.length >= self.minimumAutomaticCompletionLength
-            {
-                self.completionDebouncer.schedule(delay: .seconds(self.automaticCompletionDelay))
-            } else {
-                self.completionDebouncer.cancel()
-            }
-        }
     }
     
     
     override func insertTab(_ sender: Any?) {
-        
+
+        // Tab accepts a suggestion the user explicitly picked; otherwise it indents as usual.
+        if let overlay = completionOverlay, overlay.isVisible {
+            if overlay.acceptSelected() { return }
+            overlay.hide()
+        }
+
         // indent with the Tab key
         if self.indentsWithTabKey, !self.rangeForUserTextChange.isEmpty {
             self.indent()
@@ -619,12 +683,15 @@ final class EditorTextView: NSTextView, CurrentLineHighlighting, MultiCursorEdit
         
         super.insertBacktab(sender)
     }
-    
-    
+
     override func insertNewline(_ sender: Any?) {
-        
+        if let overlay = completionOverlay, overlay.isVisible {
+            // Only insert a suggestion the user explicitly picked; otherwise Return is a plain newline.
+            if overlay.acceptSelected() { return }
+            overlay.hide()
+        }
         guard self.isEditable else { return super.insertNewline(sender) }
-        
+
         // insert newline
         self.insertText(self.lineEnding.string, replacementRange: self.rangeForUserTextChange)
         
@@ -774,7 +841,7 @@ final class EditorTextView: NSTextView, CurrentLineHighlighting, MultiCursorEdit
             }
         }
         
-        if !stillSelectingFlag, !self.isShowingCompletion {
+        if !stillSelectingFlag, self.completionOverlay?.isVisible != true {
             // highlight matching symbol
             if self.highlightsBraces {
                 self.highlightMatchingSymbol(candidates: SymbolPair.braces)
@@ -914,67 +981,51 @@ final class EditorTextView: NSTextView, CurrentLineHighlighting, MultiCursorEdit
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
-
-        // `super.menu(for:)` lets AppKit's NSTextCheckingController annotate the menu for the
-        // clicked word, which calls `NSSpellChecker.hasLearnedWord(_:)`. That blocks the main
-        // thread on a synchronous XPC round-trip to the spell server, and since the reply is
-        // delivered at default QoS the Thread Performance Checker flags it as a priority
-        // inversion. Spell checking is disabled in this editor, so those annotations are dead
-        // weight: build the menu from the class default instead, and cache it because the
-        // result no longer depends on the event.
         if let cachedContextMenu = self.cachedContextMenu { return cachedContextMenu }
 
-        // -> `Self.defaultMenu` is shared with every other text view, and `self.menu` returns
-        //    that same instance, so copy it before customizing. `NSMenu.copy()` copies
-        //    submenus too, which the Substitutions customization below relies on.
-        guard let menu = Self.defaultMenu?.copy() as? NSMenu else { return nil }
+        let menu = NSMenu()
 
-        // remove unwanted menu items
-        menu.items.removeAll { item in
-            item.submenu?.items.contains {
-                $0.action == #selector(changeLayoutOrientation) ||  // Layout Orientation submenu
-                $0.action == #selector(NSFontManager.orderFrontFontPanel) ||  // Font submenu
-                $0.action == #selector(makeBaseWritingDirectionNatural)  // Writing Direction submenu
-            } ?? false
-        }
-        menu.items.removeAll { $0.action == #selector(toggleQuickLookPreviewPanel) }
+        // 1. Custom Tools
+        let definitionItem = menu.addItem(
+            withTitle: String(localized: "Go to Definition", table: "MainMenu"),
+            action: #selector(goToDefinition(_:)),
+            keyEquivalent: ""
+        )
+        definitionItem.target = self
 
-        // add "Copy as Rich Text" menu item
-        let copyIndex = menu.indexOfItem(withTarget: nil, andAction: #selector(copy(_:)))
-        if copyIndex >= 0 {  // -1 == not found
-            menu.insertItem(withTitle: String(localized: "Copy as Rich Text", table: "MainMenu"),
-                            action: #selector(copyWithStyle),
-                            keyEquivalent: "",
-                            at: copyIndex + 1)
-        }
-        
-        // add "Select All" menu item
-        let pasteIndex = menu.indexOfItem(withTarget: nil, andAction: #selector(paste))
-        if pasteIndex >= 0 {  // -1 == not found
-            menu.insertItem(withTitle: String(localized: "Select All", table: "MainMenu"),
-                            action: #selector(selectAll),
-                            keyEquivalent: "",
-                            at: pasteIndex + 1)
-        }
-        
-        // add "Straighten Quotes" menu item in Substitutions submenu
-        for item in menu.items {
-            guard let submenu = item.submenu else { continue }
-            
-            let index = submenu.indexOfItem(withTarget: nil, andAction: Selector(("replaceQuotesInSelection:")))
-            
-            guard index >= 0 else { continue }  // -1 == not found
-            
-            submenu.insertItem(withTitle: String(localized: "Straighten Quotes", table: "MainMenu"),
-                               action: #selector(straightenQuotesInSelection),
-                               keyEquivalent: "",
-                               at: index + 1)
-        }
+        menu.addItem(.separator())
+
+        // 2. Standard Edit Actions (routed via responder chain with target: nil)
+        menu.addItem(
+            withTitle: String(localized: "Cut", table: "MainMenu"),
+            action: #selector(cut(_:)),
+            keyEquivalent: ""
+        )
+        menu.addItem(
+            withTitle: String(localized: "Copy", table: "MainMenu"),
+            action: #selector(copy(_:)),
+            keyEquivalent: ""
+        )
+        menu.addItem(
+            withTitle: String(localized: "Copy as Rich Text", table: "MainMenu"),
+            action: #selector(copyWithStyle),
+            keyEquivalent: ""
+        )
+        menu.addItem(
+            withTitle: String(localized: "Paste", table: "MainMenu"),
+            action: #selector(paste(_:)),
+            keyEquivalent: ""
+        )
+        menu.addItem(
+            withTitle: String(localized: "Select All", table: "MainMenu"),
+            action: #selector(selectAll(_:)),
+            keyEquivalent: ""
+        )
 
         self.cachedContextMenu = menu
-
         return menu
     }
+
     
     
     override var typingAttributes: [NSAttributedString.Key: Any] {
@@ -1065,6 +1116,7 @@ final class EditorTextView: NSTextView, CurrentLineHighlighting, MultiCursorEdit
     override func drawBackground(in rect: NSRect) {
         
         super.drawBackground(in: rect)
+        drawInlineChanges(in: rect)
         
         guard let range = self.range(for: rect) else { return }
         
@@ -1702,9 +1754,8 @@ final class EditorTextView: NSTextView, CurrentLineHighlighting, MultiCursorEdit
         
         // disable non-contiguous layout on vertical layout (2016-06, OS X 10.11 - macOS 26)
         // -> Otherwise by vertical layout, the view scrolls occasionally a bit on typing.
-        self.layoutManager?.allowsNonContiguousLayout = (self.layoutOrientation == .vertical)
-            ? false
-            : self.string.length > self.minimumNonContiguousLayoutLength
+        let enabled = layoutOrientation != .vertical && (textStorage?.length ?? 0) > minimumNonContiguousLayoutLength
+        if layoutManager?.allowsNonContiguousLayout != enabled { layoutManager?.allowsNonContiguousLayout = enabled }
     }
     
     
@@ -1840,132 +1891,5 @@ extension EditorTextView {
         guard !invalidRange.isNotFound else { return NSRange(location: 0, length: range.upperBound) }
         
         return NSRange(invalidRange.upperBound..<range.upperBound)
-    }
-    
-    
-    override func completions(forPartialWordRange charRange: NSRange, indexOfSelectedItem index: UnsafeMutablePointer<Int>) -> [String]? {
-        
-        guard
-            !charRange.isEmpty,
-            !self.completionWordTypes.isEmpty
-        else { return nil }
-        
-        let string = self.string as NSString
-        let partialWord = string.substring(with: charRange)
-        
-        var candidateWords: [String] = []
-        
-        // add words in document
-        if self.completionWordTypes.contains(.document),
-           // do nothing if the partial word is a symbol
-           charRange.length > 1 || partialWord.first?.isLetter == true
-        {
-            let pattern = "\\b" + NSRegularExpression.escapedPattern(for: partialWord) + "\\w+\\b"
-            
-            candidateWords += try! NSRegularExpression(pattern: pattern)
-                .matches(in: self.string, range: self.string.range)
-                .map(\.range)
-                .map(string.substring(with:))
-        }
-        
-        // add words defined in syntax
-        if self.completionWordTypes.contains(.syntax) {
-            candidateWords += self.syntaxCompletionWords
-                .map(\.text)
-                .filter { $0.range(of: partialWord, options: [.caseInsensitive, .anchored]) != nil }
-        }
-        
-        // add the standard words from default completion words
-        if self.completionWordTypes.contains(.standard) {
-            candidateWords += super.completions(forPartialWordRange: charRange, indexOfSelectedItem: index) ?? []
-        }
-        
-        candidateWords.unique()
-        
-        // provide nothing if there is only a candidate which is same as input word
-        if let word = candidateWords.first,
-           candidateWords.count == 1,
-           word.caseInsensitiveCompare(partialWord) == .orderedSame
-        {
-            return []
-        }
-        
-        return candidateWords
-    }
-    
-    
-    override func insertCompletion(_ word: String, forPartialWordRange charRange: NSRange, movement: Int, isFinal flag: Bool) {
-        
-        self.completionDebouncer.cancel()
-        
-        self.isShowingCompletion = !flag
-        
-        // store original string
-        if self.partialCompletionWord == nil {
-            self.partialCompletionWord = (self.string as NSString).substring(with: charRange)
-        }
-        
-        // fix that underscore is treated as the right arrow key
-        let movement = if flag,
-                          let event = self.window?.currentEvent,
-                          event.type == .keyDown,
-                          !event.modifierFlags.contains(.command),
-                          event.charactersIgnoringModifiers == event.characters,  // exclude key-bindings
-                          event.characters == "_", movement == NSRightTextMovement
-        {
-            NSIllegalTextMovement
-        } else {
-            movement
-        }
-        
-        var word = word
-        var didComplete = false
-        if flag {
-            switch movement {
-                case NSIllegalTextMovement, NSRightTextMovement:  // treat as cancelled
-                    // restore original input
-                    // -> In case if the letter case is changed from the original.
-                    if let originalWord = self.partialCompletionWord {
-                        word = originalWord
-                    }
-                default:
-                    didComplete = true
-            }
-            
-            // discard stored original word
-            self.partialCompletionWord = nil
-        }
-        
-        super.insertCompletion(word, forPartialWordRange: charRange, movement: movement, isFinal: flag)
-        
-        guard didComplete else { return }
-        
-        // select inside of "()" if completion word has ()
-        var rangeToSelect = (word as NSString).range(of: "(?<=\\().*(?=\\))", options: .regularExpression)
-        if rangeToSelect.location != NSNotFound {
-            rangeToSelect.location += charRange.location
-            self.selectedRange = rangeToSelect
-        }
-    }
-    
-    
-    // MARK: Private Methods
-    
-    /// Displays the word completion candidates list.
-    private func performCompletion() {
-        
-        guard
-            self.isAutomaticCompletionEnabled,
-            self.window?.firstResponder === self,
-            !self.hasMarkedText(),
-            self.selectedRange.isEmpty,
-            self.rangeForUserCompletion.length >= self.minimumAutomaticCompletionLength,
-            self.string.character(before: self.selectedRange)
-                .map(CharacterSet.whitespacesAndNewlines.contains) != true,  // last character is blank
-            self.string.character(after: self.selectedRange)
-                .map(CharacterSet.alphanumerics.contains) != true  // cursor is (probably) at the middle of a word
-        else { return }
-        
-        self.complete(self)
     }
 }

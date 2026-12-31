@@ -81,7 +81,7 @@ nonisolated struct GitDiffFile: Identifiable, Sendable {
     var icon: FileTypeIcon { WorkspaceFileEntry.icon(for: URL(filePath: path)) }
 }
 
-nonisolated struct GitDiffLine: Sendable {
+nonisolated struct GitDiffLine: Equatable, Sendable {
     let number: Int?
     let text: String
     let changed: Bool

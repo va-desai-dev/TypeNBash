@@ -65,6 +65,6 @@ private struct GitDiffLineView: View {
         .foregroundStyle(.secondary)
         .padding(.horizontal, 8)
         .padding(.vertical, row.isHeader ? 4 : 1)
-        .background(row.isHeader ? Color.secondary.opacity(0.10) : tint.opacity(0.16))
+        .background(row.isHeader ? Color.secondary.opacity(0.10) : tint.opacity(GitDiffColors.washAlpha))
     }
 }

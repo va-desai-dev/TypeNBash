@@ -19,6 +19,14 @@ profile reuses its saved entry. If you move or copy a folder, open the new
 location as a separate project. Removing a saved entry leaves the folder and
 its files in place.
 
+## Language server trust
+
+**Trust and Enable** remembers a local project on this Mac across launches.
+Language servers can download dependencies and run project code. Choose
+**Editor Actions → Disable Language Servers and Forget Trust** to revoke
+approval. Removing the saved project also clears it. A new folder at the
+same path requires its own approval.
+
 ## Find in Project
 
 Use **Find → Find in Project (⇧⌘F)** or the toolbar magnifying glass to open the

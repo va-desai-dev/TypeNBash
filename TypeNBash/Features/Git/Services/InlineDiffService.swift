@@ -1,4 +1,5 @@
 import Foundation
+import StringUtils
 import libgit2
 
 nonisolated struct EditorLineChanges: Equatable, Sendable {
@@ -6,6 +7,20 @@ nonisolated struct EditorLineChanges: Equatable, Sendable {
     var lines: [Int: Kind] = [:]
     /// One-based line immediately after a removed block; may be past EOF.
     var deletions: Set<Int> = []
+    /// Each hunk's new-side lines (1-based, half-open) and the baseline lines it replaced.
+    var hunks: [Hunk] = []
+
+    func hunk(at line: Int) -> Hunk? {
+        let end = hunks.partitioningIndex { $0.newLines.lowerBound > line }
+        guard end > 0 else { return nil }
+        let hunk = hunks[end - 1]
+        return hunk.newLines.lowerBound == line || hunk.newLines.contains(line) ? hunk : nil
+    }
+
+    struct Hunk: Equatable, Sendable {
+        var newLines: Range<Int>
+        var removed: [GitDiffLine]
+    }
 }
 
 /// Compares the live buffer off the UI actor. No files or index entries are written.
@@ -20,15 +35,21 @@ actor EditorChangeService {
         var options = git_diff_options()
         guard git_diff_options_init(&options, UInt32(GIT_DIFF_OPTIONS_VERSION)) == 0 else { return .init() }
         options.context_lines = 0
-        var patch: OpaquePointer?
-        let status = old.withUnsafeBytes { oldBytes in
+        // libgit2's line contents borrow the input buffers. Copy them before either
+        // withUnsafeBytes returns, including when Data stores a short file inline.
+        return old.withUnsafeBytes { oldBytes in
             new.withUnsafeBytes { newBytes in
-                git_patch_from_buffers(&patch, oldBytes.baseAddress, oldBytes.count, nil,
-                                       newBytes.baseAddress, newBytes.count, nil, &options)
+                var patch: OpaquePointer?
+                let status = git_patch_from_buffers(&patch, oldBytes.baseAddress, oldBytes.count, nil,
+                                                    newBytes.baseAddress, newBytes.count, nil, &options)
+                defer { git_patch_free(patch) }
+                guard status == 0, let patch else { return .init() }
+                return readChanges(from: patch)
             }
         }
-        defer { git_patch_free(patch) }
-        guard status == 0, let patch else { return .init() }
+    }
+
+    private func readChanges(from patch: OpaquePointer) -> EditorLineChanges {
         var changes = EditorLineChanges()
         for index in 0..<git_patch_num_hunks(patch) {
             guard !Task.isCancelled else { return .init() }
@@ -36,11 +57,26 @@ actor EditorChangeService {
             var count = 0
             guard git_patch_get_hunk(&hunk, &count, patch, index) == 0, let hunk else { continue }
             let value = hunk.pointee
-            if value.new_lines == 0 {
-                changes.deletions.insert(Int(value.new_start) + 1)
+            var removed: [GitDiffLine] = []
+            for lineIndex in 0..<count {
+                if removed.count == value.old_lines { break }
+                var line: UnsafePointer<git_diff_line>?
+                guard git_patch_get_line_in_hunk(&line, patch, index, lineIndex) == 0, let line,
+                      line.pointee.origin == CChar(UInt8(ascii: "-")), let content = line.pointee.content else { continue }
+                let bytes = UnsafeRawBufferPointer(start: content, count: Int(line.pointee.content_len))
+                var text = String(decoding: bytes, as: UTF8.self)
+                if text.last?.isNewline == true { text.removeLast() }
+                removed.append(GitDiffLine(number: Int(line.pointee.old_lineno), text: text, changed: true))
+            }
+            // Git gives the preceding line for an empty new side, including zero at BOF.
+            let start = Int(value.new_start) + (value.new_lines == 0 ? 1 : 0)
+            let newLines = start..<start + Int(value.new_lines)
+            changes.hunks.append(.init(newLines: newLines, removed: removed))
+            if newLines.isEmpty {
+                changes.deletions.insert(start)
             } else {
                 let kind: EditorLineChanges.Kind = value.old_lines == 0 ? .added : .modified
-                for line in Int(value.new_start)..<Int(value.new_start + value.new_lines) {
+                for line in newLines {
                     changes.lines[line] = kind
                 }
             }

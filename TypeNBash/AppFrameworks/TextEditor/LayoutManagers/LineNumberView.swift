@@ -30,17 +30,34 @@ import CoreText.CTFont
 import LineEnding
 import StringUtils
 import SwiftUI
+import ValueRange
 
 final class LineNumberView: NSRulerView {
     var lineChanges = EditorLineChanges() {
-        didSet { if lineChanges != oldValue { needsDisplay = true } }
+        didSet {
+            guard lineChanges != oldValue else { return }
+            if let editor = textView as? EditorTextView, !editor.inlineChanges.isEmpty {
+                editor.inlineChanges = editor.inlineChanges.filter { lineChanges.hunk(at: $0.key) == $0.value.hunk }
+            }
+            needsDisplay = true
+        }
     }
     /// The added and deleted change colors, shared with the diff pane.
     var diffColors = AppTheme.shared.diffColors {
-        didSet { if diffColors != oldValue { needsDisplay = true } }
+        didSet {
+            if diffColors != oldValue {
+                needsDisplay = true
+                textView?.needsDisplay = true
+            }
+        }
     }
     var showsChanges = false {
-        didSet { if showsChanges != oldValue { updateRuleThickness(); needsDisplay = true } }
+        didSet {
+            guard showsChanges != oldValue else { return }
+            if !showsChanges { (textView as? EditorTextView)?.inlineChanges = [:] }
+            updateRuleThickness()
+            needsDisplay = true
+        }
     }
     var showsNumbers = true {
         didSet { if showsNumbers != oldValue { updateRuleThickness(); needsDisplay = true } }
@@ -48,14 +65,75 @@ final class LineNumberView: NSRulerView {
 
     private var foldingWidth: CGFloat { showsNumbers ? 14 : 0 }
 
-    /// Maps 1-based opening lines to the characters between matching braces.
-    var foldableRanges: [Int: NSRange] = [:] {
-        didSet { if foldableRanges != oldValue { needsDisplay = true } }
+    var folds = FoldIndex() {
+        didSet { needsDisplay = true }
     }
+
+    func noteFoldEdit(_ edit: FoldEdit) {
+        folds.note(edit)
+        hoveredFoldRange = hoveredFoldRange.flatMap { edit.applying(to: $0) }
+    }
+
+    func foldableRange(at line: Int) -> NSRange? {
+        guard let scanner = (textView?.layoutManager as? LayoutManager)?.lineEndingScanner,
+              line > 0, line <= scanner.lineEndings.count else { return nil }
+        let start = line == 1 ? 0 : scanner.lineEndings[line - 2].upperBound
+        let row = NSRange(start..<scanner.lineEndings[line - 1].lowerBound)
+        return folds.ranges(intersecting: row).first { NSLocationInRange($0.location - 1, row) }
+    }
+
     /// The fold whose header/footer row is under the pointer; both ends highlight together.
     private var hoveredFoldRange: NSRange?
+    private var hoveredChangeLine: Int?
 
     var onToggleFold: ((NSRange) -> Void)?
+
+    var onRevertChange: ((ClosedRange<Int>) -> Void)?
+    var onStageChange: ((ClosedRange<Int>) -> Void)?
+
+    func changeMenu(at point: NSPoint) -> NSMenu? {
+        guard let line = changeLine(at: point), let hunk = lineChanges.hunk(at: line) else { return nil }
+        let lines = line...(hunk.newLines.last ?? line)
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+
+        let expanded = (textView as? EditorTextView)?.inlineChanges[line] != nil
+        let showItem = NSMenuItem(title: expanded ? "Hide Change" : "Show Change", action: #selector(handleShowChange(_:)), keyEquivalent: "")
+        showItem.target = self
+        showItem.representedObject = lines
+        showItem.image = NSImage(systemSymbolName: expanded ? "eye.slash" : "eye", accessibilityDescription: nil)
+        menu.addItem(showItem)
+
+        return menu
+    }
+
+    @objc private func handleShowChange(_ sender: NSMenuItem) {
+        guard let lines = sender.representedObject as? ClosedRange<Int> else { return }
+        toggleChange(at: lines.lowerBound)
+    }
+
+    func toggleChange(at line: Int) {
+        guard showsChanges, let editor = textView as? EditorTextView,
+              let hunk = lineChanges.hunk(at: line)
+        else { return }
+        let anchor = hunk.newLines.lowerBound
+        if editor.inlineChanges[anchor] != nil {
+            editor.inlineChanges[anchor] = nil
+        } else {
+            editor.inlineChanges[anchor] = EditorTextView.InlineChange(hunk)
+        }
+    }
+
+    @objc private func handleStageChange(_ sender: NSMenuItem) {
+        guard let lines = sender.representedObject as? ClosedRange<Int> else { return }
+        onStageChange?(lines)
+    }
+
+    @objc private func handleRevertChange(_ sender: NSMenuItem) {
+        guard let lines = sender.representedObject as? ClosedRange<Int> else { return }
+        onRevertChange?(lines)
+    }
+
 
     private struct DrawingInfo: Equatable {
         
@@ -197,15 +275,21 @@ final class LineNumberView: NSRulerView {
         let isFolded: Bool
     }
 
+    private struct ChangeCapsule {
+        let kind: EditorLineChanges.Kind?
+        let line: Int
+        var rect: NSRect
+        var isNotch = false
+    }
+
     private enum Chevron { case down, up, right }
 
     /// The gutter slot for the first row of the line containing `index`.
-    private func foldSlot(forLineContaining index: Int, in string: NSString) -> NSRect? {
-        guard let textView, let layoutManager = textView.layoutManager else { return nil }
-        let lineStart = string.lineRange(for: NSRange(location: index, length: 0)).location
+    private func foldSlot(forLineContaining index: Int) -> NSRect? {
+        guard let textView, let layoutManager = textView.layoutManager as? LayoutManager else { return nil }
+        let lineStart = layoutManager.lineEndingScanner.lineStartIndex(at: index)
         let glyph = layoutManager.glyphIndexForCharacter(at: lineStart)
-        guard glyph < layoutManager.numberOfGlyphs else { return nil }
-        var lineRect = layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+        var lineRect = layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil, withoutAdditionalLayout: true)
         guard lineRect.height > 0 else { return nil }
         lineRect.origin.y += textView.textContainerOrigin.y
         let converted = convert(lineRect, from: textView)
@@ -215,27 +299,26 @@ final class LineNumberView: NSRulerView {
     /// Markers for folds that touch the visible text and aren't swallowed by another fold.
     /// Sorted by location so iteration (and thus hit-testing) is deterministic.
     private func visibleFoldMarkers() -> [FoldMarker] {
-        guard showsNumbers, !foldableRanges.isEmpty,
+        guard showsNumbers,
               let textView,
               let visible = textView.range(for: textView.visibleRect) else { return [] }
-        let string = textView.string as NSString
+        let length = textView.textStorage?.length ?? 0
         let folded = (textView.layoutManager as? LayoutManager)?.foldedRanges ?? []
 
         func isHidden(_ index: Int, except range: NSRange) -> Bool {
             folded.contains { $0 != range && NSLocationInRange(index, $0) }
         }
 
-        return foldableRanges.values
-            .sorted { $0.location < $1.location }
+        return folds.ranges(intersecting: visible)
             .compactMap { range -> FoldMarker? in
                 let open = range.location - 1          // the `{`
                 let close = NSMaxRange(range)          // the `}`
-                guard open >= 0, close < string.length,
+                guard open >= 0, close < length,
                       open <= NSMaxRange(visible), close >= visible.location,
                       !isHidden(open, except: range),
-                      let header = foldSlot(forLineContaining: open, in: string) else { return nil }
+                      let header = foldSlot(forLineContaining: open) else { return nil }
                 let isFolded = folded.contains(range)
-                let footer = isFolded ? nil : foldSlot(forLineContaining: close, in: string)
+                let footer = isFolded ? nil : foldSlot(forLineContaining: close)
                 return FoldMarker(range: range, header: header, footer: footer, isFolded: isFolded)
             }
     }
@@ -381,7 +464,16 @@ final class LineNumberView: NSRulerView {
 
 
     func drawPinnedLine(_ line: Int, in rect: NSRect) {
-        guard showsNumbers, let drawingInfo, let layout = textView?.layoutManager as? LayoutManager else { return }
+        guard showsNumbers, let layout = textView?.layoutManager as? LayoutManager else { return }
+        drawLineLabel(line, in: rect)
+        if !layout.foldedRanges.isEmpty, let range = foldableRange(at: line), layout.foldedRanges.contains(range) {
+            let control = NSRect(x: rect.maxX - foldingWidth, y: rect.minY, width: foldingWidth, height: rect.height)
+            drawChevron(.right, in: control, alpha: 0.85)
+        }
+    }
+
+    private func drawLineLabel(_ line: Int, in rect: NSRect) {
+        guard showsNumbers, let drawingInfo else { return }
         let label = String(line) as NSString
         let attributes: [NSAttributedString.Key: Any] = [
             .font: NSFont.lineNumberFont(ofSize: drawingInfo.fontSize),
@@ -390,22 +482,20 @@ final class LineNumberView: NSRulerView {
         let size = label.size(withAttributes: attributes)
         label.draw(at: NSPoint(x: rect.maxX - foldingWidth - drawingInfo.charWidth - size.width,
                                y: rect.midY - size.height / 2), withAttributes: attributes)
-        if let range = foldableRanges[line] {
-            let isFolded = layout.foldedRanges.contains(range)
-            if isFolded {
-                let control = NSRect(x: rect.maxX - foldingWidth, y: rect.minY, width: foldingWidth, height: rect.height)
-                drawChevron(.right, in: control, alpha: 0.85)
-            }
-        }
     }
 
     // MARK: Private Methods
 
-    /// Use the text layout's actual fragments so markers follow wrapping and zoom.
-    private func drawChanges() {
-        guard let textView, textView.layoutOrientation == .horizontal,
+    private func changeLine(at point: NSPoint) -> Int? {
+        guard showsChanges, point.x <= changeGutterWidth else { return nil }
+        return visibleChanges().first { $0.rect.insetBy(dx: -3, dy: $0.isNotch ? -3 : 0).contains(point) }?.line
+    }
+
+    private func visibleChanges() -> [ChangeCapsule] {
+        guard let textView = textView as? EditorTextView, textView.layoutOrientation == .horizontal,
               let layout = textView.layoutManager as? LayoutManager,
-              let range = textView.range(for: textView.visibleRect) else { return }
+              let range = textView.range(for: textView.visibleRect) else { return [] }
+
         let scale = textView.scale
         let origin = convert(.zero, from: textView).y - scale * textView.textContainerOrigin.y
         let barWidth: CGFloat = 4
@@ -413,58 +503,86 @@ final class LineNumberView: NSRulerView {
         let length = (textView.string as NSString).length
         let lastLine = textView.lineNumber(at: length)
 
-        func color(_ kind: EditorLineChanges.Kind) -> NSColor {
-            kind == .added ? diffColors.added : .systemBlue
+        var capsules: [ChangeCapsule] = []
+        func deletion(at line: Int, y: CGFloat) {
+            guard textView.inlineChanges[line] == nil else { return }
+            let rect = NSRect(x: x - 2, y: y - 1.5, width: barWidth + 4, height: 3)
+            capsules.append(ChangeCapsule(kind: nil, line: line, rect: rect, isNotch: true))
         }
 
-        // Contiguous fragments of the same kind merge into one capsule, like Xcode's gutter.
-        var run: (kind: EditorLineChanges.Kind, top: CGFloat, bottom: CGFloat)?
-        var deletionMarks: [CGFloat] = []
-        func flushRun() {
-            guard let current = run else { return }
-            let rect = NSRect(x: x, y: current.bottom, width: barWidth, height: current.top - current.bottom)
-                .insetBy(dx: 0, dy: 1)
-            color(current.kind).setFill()
-            NSBezierPath(roundedRect: rect, xRadius: barWidth / 2, yRadius: barWidth / 2).fill()
-            run = nil
-        }
-
-        func draw(_ rect: NSRect, line: Int, firstFragment: Bool, lastFragment: Bool) {
+        func collect(_ rect: NSRect, line: Int, firstFragment: Bool, lastFragment: Bool) {
             let top = origin - scale * rect.minY
             let bottom = origin - scale * rect.maxY
-            if let kind = lineChanges.lines[line] {
-                if let current = run, current.kind == kind, abs(current.bottom - top) < 0.5 {
-                    run?.bottom = bottom
+            if let kind = lineChanges.lines[line], let hunk = lineChanges.hunk(at: line) {
+                let anchor = hunk.newLines.lowerBound
+                let bar = NSRect(x: x, y: bottom, width: barWidth, height: top - bottom)
+                if let last = capsules.last, last.line == anchor, abs(last.rect.minY - top) < 0.5 {
+                    capsules[capsules.count - 1].rect = last.rect.union(bar)
                 } else {
-                    flushRun()
-                    run = (kind, top, bottom)
+                    capsules.append(ChangeCapsule(kind: kind, line: anchor, rect: bar))
                 }
-            } else {
-                flushRun()
             }
-            if firstFragment && lineChanges.deletions.contains(line) { deletionMarks.append(top) }
-            if lastFragment && line == lastLine && lineChanges.deletions.contains(line + 1) { deletionMarks.append(bottom) }
+            if firstFragment && lineChanges.deletions.contains(line) { deletion(at: line, y: top) }
+            if lastFragment && line == lastLine && lineChanges.deletions.contains(line + 1) { deletion(at: line + 1, y: bottom) }
         }
+
         let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
         layout.enumerateLineFragments(forGlyphRange: glyphs) { rect, _, _, glyphRange, _ in
             let characters = layout.characterRange(forGlyphRange: glyphRange, actualGlyphRange: nil)
             let line = layout.lineEndingScanner.lineNumber(at: characters.location)
             let logical = layout.lineEndingScanner.lineRange(at: characters.location)
-            draw(rect, line: line, firstFragment: characters.location == logical.location,
-                 lastFragment: NSMaxRange(characters) >= NSMaxRange(logical))
+            collect(rect, line: line, firstFragment: characters.location == logical.location,
+                    lastFragment: NSMaxRange(characters) >= NSMaxRange(logical))
         }
         if NSMaxRange(range) == length, !layout.extraLineFragmentRect.isEmpty {
-            draw(layout.extraLineFragmentRect, line: lastLine, firstFragment: true, lastFragment: true)
+            collect(layout.extraLineFragmentRect, line: lastLine, firstFragment: true, lastFragment: true)
         }
-        flushRun()
+        // Expanded removals have real rows to mark in place of the boundary notch.
+        for (line, change) in textView.inlineChanges {
+            guard let block = change.removed, !block.isHidden else { continue }
+            let area = convert(block.bounds, from: block)
+            let bar = NSRect(x: x, y: area.minY, width: barWidth, height: area.height)
+            capsules.append(ChangeCapsule(kind: nil, line: line, rect: bar))
+        }
+        return capsules
+    }
 
-        // Deletions: a short horizontal pill sitting on the boundary between lines.
-        diffColors.removed.setFill()
-        for y in deletionMarks {
-            let rect = NSRect(x: x - 2, y: y - 1.5, width: barWidth + 4, height: 3)
-            NSBezierPath(roundedRect: rect, xRadius: 1.5, yRadius: 1.5).fill()
+    private func drawChanges() {
+        guard let editor = textView as? EditorTextView else { return }
+        for capsule in visibleChanges() {
+            let isHovered = capsule.line == hoveredChangeLine
+            if editor.inlineChanges[capsule.line] != nil {
+                let tint = capsule.kind == nil ? diffColors.removed : diffColors.added
+                tint.withAlphaComponent(GitDiffColors.washAlpha).setFill()
+                NSRect(x: 0, y: capsule.rect.minY, width: bounds.width, height: capsule.rect.height).fill()
+            }
+            let rect = capsule.isNotch ? capsule.rect : capsule.rect.insetBy(dx: 0, dy: 1)
+            let path = NSBezierPath(roundedRect: rect, xRadius: 2, yRadius: 2)
+            let baseColor: NSColor = switch capsule.kind {
+                case .added: diffColors.added
+                case .modified: .systemBlue
+                case nil: diffColors.removed
+            }
+            baseColor.withAlphaComponent(isHovered ? 1 : 0.85).setFill()
+            path.fill()
+            if isHovered {
+                path.lineWidth = 1
+                baseColor.setStroke()
+                path.stroke()
+            }
+        }
+
+        // Baseline rows keep their original Git numbers in the editor's number column.
+        for change in editor.inlineChanges.values {
+            guard let block = change.removed, !block.isHidden, let visible = block.range(for: block.visibleRect),
+                  let first = change.hunk.removed.first?.number else { continue }
+            block.enumerateLineFragments(in: visible) { row, number, _ in
+                let rect = self.convert(row.offsetBy(dx: 0, dy: block.textContainerOrigin.y), from: block)
+                self.drawLineLabel(first + number - 1, in: NSRect(x: 0, y: rect.minY, width: self.bounds.width, height: rect.height))
+            }
         }
     }
+
 
     /// Horizontal space reserved to the left of the numbers for the change capsule.
     private var changeGutterWidth: CGFloat {
@@ -484,6 +602,7 @@ final class LineNumberView: NSRulerView {
         
         guard let textView else { return 0 }
         
+        if let layout = textView.layoutManager as? LayoutManager { return layout.lineEndingScanner.lineEndings.count + 1 }
         return textView.lineNumber(at: textView.string.length)
     }
     
@@ -513,6 +632,7 @@ final class LineNumberView: NSRulerView {
             let context = NSGraphicsContext.current?.cgContext
         else { return assertionFailure() }
         
+        context.textMatrix = .identity
         context.setFont(self.lineNumberFont)
         context.setFontSize(drawingInfo.fontSize)
         context.setFillColor(self.foregroundColor().cgColor)
@@ -611,6 +731,8 @@ final class LineNumberView: NSRulerView {
     
     
     /// Updates receiver's rule thickness based on drawingInfo and textView's status.
+    private var displayedDigits = 0
+
     private func updateRuleThickness() {
         
         guard let drawingInfo else { return }
@@ -619,6 +741,7 @@ final class LineNumberView: NSRulerView {
         switch self.orientation {
             case .verticalRuler:
                 let numberOfDigits = max(self.numberOfLines.digits.count, self.minimumNumberOfDigits)
+                displayedDigits = numberOfDigits
                 ruleThickness = showsNumbers ? max(CGFloat(numberOfDigits + 2) * drawingInfo.charWidth, 32) : 0
                 ruleThickness += self.changeGutterWidth
                 ruleThickness += foldingWidth
@@ -651,7 +774,9 @@ final class LineNumberView: NSRulerView {
                     // -> The digit of the line numbers affect the rule thickness.
                     if self?.orientation == .verticalRuler {
                         DispatchQueue.main.async { [weak self] in
-                            self?.updateRuleThickness()
+                            guard let self, self.showsNumbers,
+                                  max(self.numberOfLines.digits.count, self.minimumNumberOfDigits) != self.displayedDigits else { return }
+                            self.updateRuleThickness()
                         }
                     }
                     self?.needsDisplay = true
@@ -722,16 +847,20 @@ extension LineNumberView {
 
     override func mouseMoved(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
-        let hovered = foldMarker(at: point)?.range
-        if hoveredFoldRange != hovered {
-            hoveredFoldRange = hovered
+        let hoveredFold = foldMarker(at: point)?.range
+        let hoveredChange = changeLine(at: point)
+
+        if hoveredFoldRange != hoveredFold || hoveredChangeLine != hoveredChange {
+            hoveredFoldRange = hoveredFold
+            hoveredChangeLine = hoveredChange
             needsDisplay = true
         }
     }
 
     override func mouseExited(with event: NSEvent) {
-        if hoveredFoldRange != nil {
+        if hoveredFoldRange != nil || hoveredChangeLine != nil {
             hoveredFoldRange = nil
+            hoveredChangeLine = nil
             needsDisplay = true
         }
     }
@@ -747,12 +876,24 @@ extension LineNumberView {
 
         let pointInRuler = convert(event.locationInWindow, from: nil)
         // Toggle the same fold the hover highlighted; rows without a marker fall through to line selection.
+        // 1. Toggle fold if clicking a fold bracket
         if let marker = foldMarker(at: pointInRuler) {
             onToggleFold?(marker.range)
             hoveredFoldRange = marker.range
             needsDisplay = true
             return
         }
+
+        if let menu = changeMenu(at: pointInRuler) {
+            let anchor = NSPoint(x: changeGutterWidth, y: pointInRuler.y)
+            menu.popUp(positioning: nil, at: anchor, in: self)
+
+            // Clear hover state once the menu closes if the cursor moved away
+            hoveredChangeLine = nil
+            needsDisplay = true
+            return
+        }
+
 
         // get start point
         let point = window.convertPoint(toScreen: event.locationInWindow)

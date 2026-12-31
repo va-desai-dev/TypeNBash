@@ -504,7 +504,9 @@ python3 Tests/run-runtime-checks.py /tmp/centcom-browser-build \
 
 Checks folder creation, invalid names, collisions, display names, saved project
 identity, compatibility with old preferences, and preservation of existing
-files. The checks use temporary directories and isolated preferences.
+files. Language server trust survives display name changes and clears when
+the project is repointed or deleted. A replacement folder cannot inherit it.
+The checks use temporary directories and isolated preferences.
 Run `python3 Tests/run-ssh-helper-checks.py` for local coverage of the remote
 filesystem operations. End-to-end SSH creation requires a reachable host.
 
@@ -723,3 +725,45 @@ connecting, run `pkill -f threading.local` on the host and expand a folder. That
 expand waits briefly for the relaunch and later ones are instant again;
 `pgrep -af threading.local` shows a new helper, and a `touch` in an expanded
 folder appears on its own.
+
+# Editor language services and input timing
+
+Use a direct-distribution Debug build and the same package cache used to build it.
+
+```sh
+python3 Tests/run-editor-checks.py /path/to/DerivedData /path/to/SourcePackages EditorLanguageIntegrationChecks.swift
+python3 Tests/run-editor-checks.py /path/to/DerivedData /path/to/SourcePackages EditorTypingTiming.swift
+```
+
+The language check creates a temporary local project, runs Xcode's SourceKit-LSP
+and mounts the actual file viewer in a test window. It reloads saved trust
+from isolated preferences in a fresh editor and verifies revocation.
+It checks definition selection,
+hover, automatic member completion, applying the server edit, diagnostics, Unicode,
+CRLF, replacing a draft, stale responses and disabling servers. The fixture reports
+itself as a key window so hover can run in a background test app. Set
+`TNB_TEST_TYPESCRIPT=1` with `typescript-language-server` and TypeScript available
+to include an imported symbol, unsaved navigation protection and a cross-file jump.
+
+The fixture creates an unbuilt Xcode project with explicit sources,
+synchronized folders, membership exclusions and spaces in paths. It verifies
+cross-file diagnostics and explicit compilation database precedence.
+Set `TNB_TEST_XCODE_ROOT="$PWD"` from this checkout for the live
+`AppContentView.swift` regression test. The target resolver prepares its own
+SwiftPM cache and may download and compile dependencies. Both tests introduce
+a misspelled reference in memory and restore the original text. SourceKit
+must report zero, one and zero issues in sequence.
+
+Set `TNB_TEST_DOWNLOADS=1` to install each catalog entry into a temporary
+directory using npm. The check initializes all seven server commands and
+removes the packages, then verifies that command lookup falls back to PATH.
+
+The language check expands a live Swift diagnostic and verifies focus, selection,
+scroll position and Escape dismissal. `EditorIntegrationChecks.swift` covers
+grouped issues, inline Git changes, folding and compact markers on wrapped lines.
+The checks save previews to `/tmp/tnb-live-issue.png` and `/tmp/tnb-editor-issues.png`.
+
+The timing check reports 25 synchronous single-character insertions into a
+30,000-line buffer with no language selected. Run the same build configuration
+before and after changes. It isolates AppKit's input path and excludes subsequent
+frame drawing, asynchronous parsing, Git work and language server latency.

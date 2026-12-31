@@ -91,9 +91,11 @@ extension CurrentLineHighlighting {
         
         guard let editingRanges = self.rangesForUserTextChange else { return [] }
         
+        let text = self.string as NSString
         return editingRanges
             .map(\.rangeValue)
-            .map((self.string as NSString).lineRange(for:))
+            .filter { $0.location <= text.length && $0.length <= text.length - $0.location }
+            .map(text.lineRange(for:))
             .reduce(into: [NSRange]()) { ranges, range in
                 if range.isEmpty, range.location == self.string.length {
                     ranges.append(range)

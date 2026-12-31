@@ -40,6 +40,53 @@ struct WorkspacePane: View {
                             editorHeader
                         }
                     }
+                    .overlay(alignment: .bottom) {
+                        if !session.language.dismissedTrustPrompt,
+                           let root = model.languageRoot,
+                           session.language.trustedRoot == nil {
+
+                            HStack(spacing: 12) {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text("Trust this project for language servers?")
+                                        .font(.headline)
+                                        .foregroundStyle(AppTheme.shared.foreground)
+                                    Text("TypeNBash will remember this project. Servers can download dependencies and run project code.")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+
+                                Spacer()
+
+                                Button("Dismiss") {
+                                    withAnimation(.snappy) {
+                                        session.language.dismissedTrustPrompt = true
+                                    }
+                                }
+                                .buttonStyle(.plain)
+                                .foregroundStyle(.secondary)
+
+                                Button("Trust and Enable") {
+                                    withAnimation(.snappy) {
+                                        session.language.setTrust(true, at: root)
+                                    }
+                                }
+                                .buttonStyle(.borderedProminent)
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 12)
+                            .background(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(AppTheme.shared.paneBackground)
+                                    .shadow(color: .black.opacity(0.25), radius: 8, y: 4)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .strokeBorder(.separator, lineWidth: 1)
+                            )
+                            .padding(16)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                        }
+                    }
             }
         }
         .toolbar {
@@ -71,7 +118,7 @@ struct WorkspacePane: View {
             if headerKind == .markdown {
                 MarkdownViewPicker(selection: $session.mdViewSelection)
             }
-            EditorActionsMenu(session: session)
+            EditorActionsMenu(session: session, model: model)
         }
     }
 }

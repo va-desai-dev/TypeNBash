@@ -334,7 +334,7 @@ extension NSAttributedString.Key {
             
             guard let self else { return }
             
-            self.outlineItems = nil
+            // Keep the pinned declaration mounted until its replacement is ready.
             let string = self.textStorage.string.immutable
             let outlineItems = try await parser.parseOutline(in: string)
             try Task.checkCancellation()

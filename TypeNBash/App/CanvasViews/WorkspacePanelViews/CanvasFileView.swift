@@ -32,6 +32,14 @@ struct FileViewer: View {
         previewContent
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
             .overlay { canvasEmptyOverlay }
+            #if DIRECT_DISTRIBUTION && !APP_STORE
+            .onChange(of: LanguageServerStore.shared.managed) { old, new in
+                let changed = old.symmetricDifference(new)
+                for item in LanguageServerPackage.catalog where changed.contains(item.id) {
+                    session.language.restart(package: item)
+                }
+            }
+            #endif
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                 model.refreshEditorGitBaseline()
             }
@@ -87,7 +95,9 @@ struct FileViewer: View {
                     fileURL: model.selectedFile, options: options, session: session,
                     savedText: model.editorGitBaseline ?? model.savedPreviewText,
                     comparesWithGit: model.comparesEditorWithGit,
-                    sourceNavigationID: session.sourceNavigation?.id)
+                    sourceNavigationID: session.sourceNavigation?.id, browser: model,
+                    languageRoot: model.languageRoot == session.language.trustedRoot ? model.languageRoot : nil,
+                    saveRevision: model.saveRevision)
                 .ignoresSafeArea(.container, edges: .top)
                 // Each file gets a fresh editor, grammar, and undo stack.
                 .id(model.selectedFile)

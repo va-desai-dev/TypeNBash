@@ -66,6 +66,9 @@ final class AgentSettings {
     private var signIn: Task<Void, Never>?
     var endpointDescription: String { (try? connection.endpoint().absoluteString) ?? "Enter a valid Base URL." }
 
+    var availableModels: [String] = []
+    var isFetchingModels = false
+
     init(defaults: UserDefaults = .standard, credentials: AgentCredentialStore = .init()) {
         self.defaults = defaults; self.credentials = credentials
         var saved = defaults.data(forKey: "agent.connections")
@@ -85,6 +88,135 @@ final class AgentSettings {
             }
         }
     }
+
+    func fetchModels() async {
+        struct ModelItem: Decodable {
+            let id: String?
+            let slug: String?
+            let name: String?
+            let model: String?
+            let visibility: String?
+
+            var resolvedID: String? {
+                if let visibility, visibility != "list" { return nil }
+                return slug ?? id ?? model ?? name
+            }
+        }
+
+        struct ModelsWrapper: Decodable {
+            let data: [ModelItem]?
+            let models: [ModelItem]?
+        }
+
+        let url: URL
+        let token: String
+
+        if connection.authentication == .chatGPT {
+            url = URL(string: "https://api.openai.com/v1/models")!
+            do {
+                token = try await ChatGPTAuth.shared.accessToken()
+            } catch {
+                status = error.localizedDescription
+                return
+            }
+        } else {
+            guard let baseURL = try? connection.apiBaseURL() else {
+                status = "Invalid Base URL"
+                return
+            }
+            url = baseURL.appendingPathComponent("models")
+            let trimmedDraft = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            let savedToken = (try? credentials.read(connection.credentialAccount())) ?? ""
+            token = !trimmedDraft.isEmpty ? trimmedDraft : savedToken
+        }
+
+        isFetchingModels = true
+        defer { isFetchingModels = false }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.timeoutInterval = 15
+
+        if connection.authentication == .anthropicKey {
+            request.setValue(token, forHTTPHeaderField: "x-api-key")
+            request.setValue("2026-10-21", forHTTPHeaderField: "anthropic-version")
+        } else if !token.isEmpty {
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+
+        print(request.allHTTPHeaderFields as Any)
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse else { return }
+
+            guard (200...299).contains(http.statusCode) else {
+                status = Self.cleanHTTPError(statusCode: http.statusCode, data: data)
+                return
+            }
+
+            if let wrapper = try? JSONDecoder().decode(ModelsWrapper.self, from: data),
+               let items = wrapper.models ?? wrapper.data {
+                availableModels = items.compactMap(\.resolvedID)
+            } else if let rawList = try? JSONDecoder().decode([ModelItem].self, from: data) {
+                availableModels = rawList.compactMap(\.resolvedID)
+            } else if let rawStrings = try? JSONDecoder().decode([String].self, from: data) {
+                availableModels = rawStrings
+            } else {
+                status = "Could not read the model list from this server."
+                return
+            }
+
+            status = "Loaded \(availableModels.count) models"
+            if connection.model.isEmpty, let first = availableModels.first {
+                connection.model = first
+            }
+        } catch let urlError as URLError {
+            switch urlError.code {
+            case .notConnectedToInternet, .networkConnectionLost:
+                status = "No internet connection."
+            case .timedOut:
+                status = "Connection timed out."
+            case .cannotFindHost, .cannotConnectToHost:
+                status = "Could not reach the server."
+            case .secureConnectionFailed, .serverCertificateUntrusted:
+                status = "Secure connection failed."
+            default:
+                status = "Network error while loading models."
+            }
+        } catch {
+            status = "Could not load models."
+        }
+    }
+
+    private static func cleanHTTPError(statusCode: Int, data: Data) -> String {
+        struct APIErrorEnvelope: Decodable {
+            struct Detail: Decodable { let message: String? }
+            let error: Detail?
+            let message: String?
+        }
+
+        if let decoded = try? JSONDecoder().decode(APIErrorEnvelope.self, from: data),
+           let msg = (decoded.error?.message ?? decoded.message)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !msg.isEmpty {
+            return msg
+        }
+
+        switch statusCode {
+        case 401, 403:
+            return "Authentication failed. Check your API key or sign-in."
+        case 404:
+            return "Models endpoint not found at this URL."
+        case 429:
+            return "Rate limited by server. Try again shortly."
+        case 500...599:
+            return "Server error (\(statusCode))."
+        default:
+            return "Request failed (\(statusCode))."
+        }
+    }
+
+
     /// Fixed presets keep only the user's model; their endpoint always comes
     /// from the preset. Custom keeps everything, with the authentication header
     /// implied by the format.
@@ -117,7 +249,12 @@ final class AgentSettings {
     func saveKey() {
         do {
             try credentials.save(apiKey, for: connection.credentialAccount())
-            apiKey = ""; hasKey = true; status = "Credential saved in Keychain for this endpoint."
+            apiKey = ""
+            Task {
+                await fetchModels()
+            }
+            hasKey = true
+            status = "Credential saved in Keychain for this endpoint."
         } catch { status = error.localizedDescription }
     }
     func signInWithChatGPT() {

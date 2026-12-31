@@ -207,11 +207,15 @@ struct EditorIntegrationChecks {
             let range = (source as NSString).range(of: token)
             let row = ruler.convert(previewEditor.boundingRect(for: range)!, from: previewEditor)
             let control = NSRect(x: ruler.bounds.maxX - 14, y: row.minY, width: 14, height: row.height)
+            // Unfolded chevrons are drawn only while the bracket is hovered.
+            let point = ruler.convert(NSPoint(x: control.midX, y: control.midY), to: nil)
+            ruler.mouseMoved(with: NSEvent.mouseEvent(with: .mouseMoved, location: point, modifierFlags: [], timestamp: 0,
+                                                      windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                                                      clickCount: 0, pressure: 0)!)
             let bitmap = ruler.bitmapImageRepForCachingDisplay(in: control)!
             ruler.cacheDisplay(in: control, to: bitmap)
             check(coloredRows(bitmap) { $0.redComponent > 0.4 && $0.alphaComponent > 0.5 } > 0,
                   "Fold chevron is visible beside \(token)")
-            let point = ruler.convert(NSPoint(x: control.midX, y: control.midY), to: nil)
             let event = NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [], timestamp: 0,
                                            windowNumber: window.windowNumber, context: nil, eventNumber: 1,
                                            clickCount: 1, pressure: 1)!
@@ -219,7 +223,7 @@ struct EditorIntegrationChecks {
             layout.ensureLayout(for: previewEditor.textContainer!)
         }
         clickFold(at: "func")
-        check(layout.foldedRanges == [ruler.foldableRanges[4]!], "Clicking the inner chevron folds only the function")
+        check(layout.foldedRanges == [ruler.foldableRange(at: 4)!], "Clicking the inner chevron folds only the function")
         clickFold(at: "struct")
         var lines: [Int] = []
         previewEditor.enumerateLineFragments(in: previewEditor.range(for: previewEditor.visibleRect)!) { _, line, _ in
@@ -228,9 +232,79 @@ struct EditorIntegrationChecks {
         check(lines == [1, 8], "Hidden lines and nested chevrons stay off the collapsed row")
         check(abs(layout.extraLineFragmentRect.minY - layout.lineHeight) < 0.1, "Collapsed block occupies one row")
         clickFold(at: "struct")
-        check(layout.foldedRanges == [ruler.foldableRanges[4]!], "Reopening a parent preserves its nested fold")
+        check(layout.foldedRanges == [ruler.foldableRange(at: 4)!], "Reopening a parent preserves its nested fold")
         clickFold(at: "func")
         check(layout.foldedRanges.isEmpty && previewEditor.string == source, "Unfold restores the original text")
+
+        let selected = previewEditor.selectedRange()
+        let originalHeight = layout.extraLineFragmentRect.minY
+        let titleRange = (source as NSString).range(of: "title")
+        let titleRow = ruler.convert(previewEditor.boundingRect(for: titleRange)!, from: previewEditor)
+        let show = ruler.changeMenu(at: NSPoint(x: 6, y: titleRow.midY))!
+        check(show.items.first?.title == "Show Change", "The modified marker offers an inline preview")
+        show.performActionForItem(at: 0)
+        ruler.toggleChange(at: 5)
+        let deletionY = ruler.convert(previewEditor.textContainerOrigin, from: previewEditor).y
+        ruler.changeMenu(at: NSPoint(x: 6, y: deletionY))!.performActionForItem(at: 0)
+        await settle()
+        let strip = NSRect(x: 0, y: 0, width: 12, height: ruler.bounds.height)
+        let markers = ruler.bitmapImageRepForCachingDisplay(in: strip)!
+        ruler.cacheDisplay(in: strip, to: markers)
+        check(coloredRows(markers) { $0.blueComponent > 0.5 && $0.blueComponent > $0.greenComponent * 1.2 } > 8 &&
+              coloredRows(markers) { $0.greenComponent > 0.5 && $0.greenComponent > $0.redComponent * 1.4 } > 8 &&
+              coloredRows(markers) { $0.redComponent > 0.5 && $0.redComponent > $0.greenComponent * 1.4 } > 8,
+              "Expanded changes retain blue, green and red gutter pills")
+        let oldTitle = previewEditor.inlineChanges[2]!
+        check(oldTitle.removed?.string == "    let title = \"Old\"" && oldTitle.hunk.removed.first?.number == 3,
+              "A replacement shows the original numbered Git row")
+        check(previewEditor.inlineChanges[1]?.removed?.string == "// Removed comment" &&
+              previewEditor.inlineChanges[5]?.removed == nil, "Deletions and additions expand independently")
+        check(previewEditor.string == source && previewEditor.selectedRange() == selected && oldTitle.removed?.isEditable == false,
+              "Showing changes preserves the buffer and selection")
+        check(abs(layout.extraLineFragmentRect.minY - originalHeight - layout.lineHeight * 2) < 0.1,
+              "Only the two removed lines consume additional editor rows")
+        if let bitmap = previewHost.bitmapImageRepForCachingDisplay(in: previewHost.bounds) {
+            previewHost.cacheDisplay(in: previewHost.bounds, to: bitmap)
+            try! bitmap.representation(using: .png, properties: [:])!.write(to: URL(filePath: "/tmp/centcom-editor-inline.png"))
+        }
+        let issues = previewEditor.issueOverlay!
+        let warning = "Immutable value 'title' was never used"
+        let note = "Replace the initialization with an assignment to '_' or remove it."
+        issues.update([
+            EditorDiagnostic(range: titleRange, line: 1, message: warning, severity: 2),
+            EditorDiagnostic(range: titleRange, line: 1, message: note, severity: 3)
+        ])
+        issues.layoutSubtreeIfNeeded()
+        let badges = issues.subviews.compactMap { $0 as? NSButton }
+        check(badges.count == 1 && badges[0].title.hasPrefix("2"), "Multiple issues on a line share one control")
+        let issueRow = issues.convert(previewEditor.boundingRect(for: titleRange)!, from: previewEditor)
+        check(abs(badges[0].frame.midY - issueRow.midY) < 1, "Issue follows the live row below a removed Git line")
+        badges[0].performClick(nil)
+        let details = issues.subviews.compactMap { $0 as? NSScrollView }.first!
+        let message = (details.documentView as! NSTextField).stringValue
+        check(message.contains(warning) && message.contains(note), "Expanded issue block includes every message")
+        if let bitmap = previewHost.bitmapImageRepForCachingDisplay(in: previewHost.bounds) {
+            previewHost.cacheDisplay(in: previewHost.bounds, to: bitmap)
+            try! bitmap.representation(using: .png, properties: [:])!.write(to: URL(filePath: "/tmp/tnb-editor-issues.png"))
+        }
+        ruler.toggleChange(at: 1)
+        clickFold(at: "struct")
+        issues.layoutSubtreeIfNeeded()
+        check(issues.subviews.isEmpty && issues.expandedLine == nil, "A collapsed scope hides its issues")
+        check(oldTitle.removed?.isHidden == true && abs(layout.extraLineFragmentRect.minY - layout.lineHeight) < 0.1,
+              "A folded parent hides its inline changes without leaving a gap")
+        clickFold(at: "struct")
+        check(oldTitle.removed?.isHidden == false, "Unfolding restores inline changes")
+        issues.layoutSubtreeIfNeeded()
+        check(issues.subviews.count == 1, "Unfolding restores the issue marker")
+        issues.update([])
+        let removedRow = ruler.convert(oldTitle.removed!.bounds, from: oldTitle.removed!)
+        let hide = ruler.changeMenu(at: NSPoint(x: 6, y: removedRow.midY))!
+        check(hide.items.first?.title == "Hide Change", "The removed row can collapse the whole change")
+        hide.performActionForItem(at: 0)
+        ruler.toggleChange(at: 5)
+        check(previewEditor.inlineChanges.isEmpty && abs(layout.extraLineFragmentRect.minY - originalHeight) < 0.1,
+              "Hiding changes restores the original layout")
 
         var gutterOptions = EditorOptions()
         gutterOptions.showsLineNumbers = false
@@ -240,6 +314,15 @@ struct EditorIntegrationChecks {
                                                  savedText: "", comparesWithGit: false).preferredColorScheme(.dark)
         await settle()
         let wrappedEditor = previewSession.textView!
+        let wrappedRange = NSRange(location: 145, length: 1)
+        let wrappedIssues = wrappedEditor.issueOverlay!
+        wrappedIssues.update([EditorDiagnostic(range: wrappedRange, line: 0, message: warning, severity: 2)])
+        wrappedIssues.layoutSubtreeIfNeeded()
+        let wrappedBadge = wrappedIssues.subviews.compactMap { $0 as? NSButton }.first!
+        let fragment = wrappedIssues.convert(wrappedEditor.boundingRect(for: wrappedRange)!, from: wrappedEditor)
+        check(abs(wrappedBadge.frame.midY - fragment.midY) < 1 && wrappedBadge.imagePosition == .imageOnly,
+              "A packed wrapped fragment uses one compact issue icon")
+        wrappedIssues.update([])
         let compactRuler = wrappedEditor.enclosingScrollView!.verticalRulerView!
         check(wrappedEditor.enclosingScrollView!.rulersVisible && compactRuler.ruleThickness == 12,
               "Changes remain visible in a compact gutter when line numbers are hidden")
@@ -247,6 +330,39 @@ struct EditorIntegrationChecks {
         compactRuler.cacheDisplay(in: compactRuler.bounds, to: wrappedBitmap)
         check(coloredRows(wrappedBitmap) { $0.greenComponent > $0.redComponent * 1.4 && $0.greenComponent > $0.blueComponent * 1.2 } > 80,
               "Added-line marker spans wrapped fragments")
+        previewHost.rootView = CodeEditorTextView(text: .constant("new\n"), fileURL: nil, options: gutterOptions,
+                                                 session: previewSession, savedText: wrappedText + "\n",
+                                                 comparesWithGit: false).preferredColorScheme(.dark)
+        await settle()
+        let replacement = previewSession.textView!
+        let replacementRuler = replacement.enclosingScrollView!.verticalRulerView as! LineNumberView
+        replacementRuler.toggleChange(at: 1)
+        let baselineRow = replacement.inlineChanges[1]!.removed!
+        let replacementLayout = replacement.layoutManager as! LayoutManager
+        check(baselineRow.frame.height > replacementLayout.lineHeight * 2 &&
+              abs(baselineRow.frame.maxY - replacement.boundingRect(for: NSRange(location: 0, length: 1))!.minY) < 0.1,
+              "Wrapped baseline text ends where the editable line begins")
+        replacementRuler.lineChanges = .init()
+        check(replacement.inlineChanges.isEmpty && baselineRow.superview == nil && replacementLayout.inlineHeights.isEmpty,
+              "Refreshing the baseline removes stale previews and their spacing")
+
+        for contents in ["tail\n", ""] {
+            previewHost.rootView = CodeEditorTextView(text: .constant(contents), fileURL: nil, options: gutterOptions,
+                                                      session: previewSession, savedText: contents + "gone\n\n",
+                                                      comparesWithGit: false).preferredColorScheme(.dark)
+            await settle()
+            let editor = previewSession.textView!
+            let gutter = editor.enclosingScrollView!.verticalRulerView as! LineNumberView
+            let manager = editor.layoutManager as! LayoutManager
+            let anchor = contents.isEmpty ? 1 : 2
+            let initial = manager.extraLineFragmentRect.minY
+            gutter.toggleChange(at: anchor)
+            check(abs(manager.extraLineFragmentRect.minY - initial - manager.lineHeight * 2) < 0.1,
+                  "A trailing deletion reserves rows above the insertion point, including blank lines")
+            gutter.showsChanges = false
+            check(editor.inlineChanges.isEmpty && abs(manager.extraLineFragmentRect.minY - initial) < 0.1,
+                  "Hiding changes clears the trailing preview")
+        }
         print("All editor integration checks passed.")
         window.orderOut(nil)
     }

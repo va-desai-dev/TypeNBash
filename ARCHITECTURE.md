@@ -23,7 +23,72 @@ When updating grammars, check their revisions against the queries and run the [n
 The app has two native scenes: a fixed-size Welcome `Window` with a system background and hidden title bar, and a resizable workspace `WindowGroup` with its own default size and canvas styling. File → Welcome to TypeNBash (Command-N) reopens the startup window without changing existing workspaces. `EntryView` owns a fresh `AppRouter` each time Welcome opens. Home prepares a local workspace; New Project replaces the dashboard with an inline project form at the same welcome-window size. Its saved-project section is omitted because the dashboard already provides that list. Cancel returns to the dashboard. Selecting SSH replaces the project list with saved connection profiles. New Connection opens the shared SSH form inline in Welcome; selecting a saved connection prefills that form. Cancel returns to the SSH list, and successful connection transfers the session to a workspace window. The workspace toolbar retains the modal SSH form. Open Project uses the selected saved project, or presents the picker when nothing is selected. Cancellation and failed opens retain Welcome. On success, `WorkspaceWindows` retains the prepared router by UUID, the app opens a separate workspace window, and Welcome closes without disconnecting the transferred session. Closing a workspace releases only its session. These transient window IDs are not restored across app launches; launch starts at Welcome. `ContentView` routes project sessions to `ProjectWorkspaceView`, keyed by project identity, and unscoped Home/SSH sessions to `FreeWorkspaceView`. Each owns its terminal controller and feature presentation state. Project mode always mounts a native vertical split with editor/comparison above and console below. Changing files or opening Git changes does not replace the console. `CanvasView` shares only window chrome, sidebar, and telemetry; editor UI state lives in `WorkspaceEditorPane`. Leaving a project releases its UI state. The project's `WindowSession` owns its backend, root, and file browser. Console PWD reports are recorded as `consoleDirectory` but never navigate the project browser, and a local console restart replaces only the terminal generation, preserving the editor's draft. Home/SSH browsing continues to follow shell directories. This is workspace state isolation, not an OS security sandbox for executed commands. Terminal/editor selection is independent of startup routing. Project validation, credentials, and persistence remain in `ProjectPickerModel` and the existing SSH flow. See `Tests/TESTS.md` for the build and integration harnesses.
 ## Console cells
 `EditorSession` resolves the `# %%` cell around the caret so the editor can send it, or the selection, to the project console. That hand-off is one way: nothing reads the console's output back. Statistics live in WriterTex, which shares the original kernel; TypeNBash keeps only the CSV grid. See `CSV_ANALYSIS.md`.
+## Editor language services
+
+The mounted AppKit text storage owns the live buffer. The SwiftUI binding keeps
+the file browser's draft current for saves, search and unsaved-change guards.
+The coordinator records character edits, coalesces fold scans and Git comparisons,
+and snapshots text after the typing delay. Syntax highlighting stays independent
+of server availability.
+
+Each window's `EditorSession` owns an `EditorLanguageService` with weak links to
+the mounted editor and browser. In a local DMG project, Editor Actions → Enable
+Language Servers asks for project trust. External language tools can download
+dependencies and execute project code. `ProjectStore` records the approved
+folder's volume UUID and file identifier in the saved project's UserDefaults
+record. Workspace windows observe that record and restore approval only for the
+same local directory. Disabling language servers revokes the grant across
+windows. Home, SSH, truncated previews and App Store builds do not launch servers.
+
+Settings → Editor → Language Servers and Editor Actions → Manage Language
+Servers use the same catalog. Node.js and npm are prerequisites for installing
+JavaScript and TypeScript, Pyright, HTML/CSS/JSON, Bash and YAML servers.
+The installer stages pinned top-level npm packages with install scripts disabled,
+checks for their executables and moves them under
+`~/Library/Application Support/TypeNBash/Language Servers`. The client prefers
+these copies and falls back to PATH. Removing a managed package leaves system
+installs alone. Installation and project trust are independent.
+
+Swift uses `xcrun sourcekit-lsp`. SwiftPM roots, build servers and explicit
+compilation databases use native SourceKit discovery. For macOS Xcode projects
+at the checkout root, `XcodeSwiftBuild` reads Debug settings, explicit source
+phases, synchronized groups and membership exceptions from the project file.
+It writes a temporary compilation database per session. The first matching
+target supplies a shared source file's settings. Complex workspace schemes,
+xcconfig expansion, generated sources and dependencies between app targets
+are outside this resolver's scope.
+
+`SwiftEditorDependencies` generates a dependency-only SwiftPM package under
+`~/Library/Caches/TypeNBash/Swift` for each checkout and target with package
+products. It uses the project's Package.resolved when provided and passes
+the resulting modules, frameworks and module maps to SourceKit. This work
+runs off the main thread, requires the Swift toolchain and macOS SDK, and
+does not read DerivedData or build the app. The first run can take minutes
+and use several GB for a large dependency graph. Editor Actions → Restart
+Language Servers refreshes target membership and package settings.
+
+A server is reused by command within the trusted root. Document opens, UTF-16
+edits, saves and closes flow through a serial queue. Incremental ranges use the
+line break index before the edit notification updates it. Full-sync servers get
+a debounced snapshot that flushes before queries. A changed selection or draft
+invalidates pending interactions. Versioned diagnostics are checked against the
+live document. Unversioned push notifications can only be matched by server
+and document URI. Definition navigation uses the search reader's size, symlink
+and project boundary checks and refuses to replace an unsaved draft.
+
+`EditorIssueOverlay` groups diagnostics by source line and places a button
+beside the visible text fragment containing the highest-severity issue. Wrapped
+editors reserve 14 extra points while language services are enabled so arriving
+diagnostics never change line breaks. Expanded messages and symbol hover labels
+stay inside the canvas. The editor suppresses symbol hover on lines with issues
+and while any issue is expanded.
+
 ## Editor viewport
+AppKit lays out the scroll view, text and ruler on the main thread. Fold scanning
+and indexing run on immutable snapshots off the main thread. The ruler uses
+opening offsets and parent links to look up visible folds. Pending edits shift
+the old markers until the new index arrives. Editing before a collapsed block
+keeps it collapsed. The pinned header keeps its previous outline while parsing.
 `ProjectSplitView` hosts `FilePathBar` and its Find controls in the editor split item’s native top accessory. The split and source editor extend under the window toolbar. AppKit adjusts the scroll and clip insets as the toolbar and accessory change height.
 `FilePathBar` pins one declaration when the first visible line is inside a type whose name has scrolled out of view. Tree-sitter supplies the enclosing range separately from the symbol name used for navigation. The pinned row shares the editor's syntax colors and ruler metrics. It collapses outside a type.
 The scroll view’s document is `CodeCanvasView`. It sets the text container’s wrapping width from the available viewport and follows TextKit’s document growth. CotEditor’s `EditorTextView` handles text input, selection and rendering. The editor disables pinch gestures. The text size commands adjust native scroll view magnification in steps and the line ruler follows it.
